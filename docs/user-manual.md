@@ -16,9 +16,9 @@ python3 -m descartes [file.vg1|file.wk1|file.dif|file.txt]
  row 1   menu bar (blank blue in READY; the menu tree after / or F10)
  row 2   control panel: cell address + mode on the left, prompt text on the right
  row 3   cell content line: the raw text of the highlighted cell (full text)
- row 4   column headers A B C ... (current column highlighted)
+ row 4   column headers A B C ... in reverse video (current column bold)
  rows 5-22  worksheet cells, 7-char row-number gutter on the left
- row 23  indicator line: CAPS NUM SCROLL CALC MEM OVR/INS, clock on the right
+ row 23  indicator line: CAPS NUM SCROLL CALC MEM OVR/INS, clock on the right (MEM lights when the workbook exceeds ~512 KB of cell storage)
  row 24  message line
  row 25  error line (red on white)
 ```
@@ -46,6 +46,7 @@ Descartes is a two-mode-plus state machine, exactly like 1-2-3:
 | --- | --- |
 | Arrow keys | move the cell cursor one cell |
 | PgUp / PgDn | move 18 rows |
+| Ctrl+PgUp / Ctrl+PgDn | previous / next worksheet (wraps) |
 | Home / End | top of column / bottom of column |
 | Enter | commit an entry (then move down), or move down in READY |
 | Tab / Shift-Tab | move right / left |
@@ -78,6 +79,8 @@ Full syntax and the complete `@function` list are in the
 @IF(B1>100,"big","small")
 @VLOOKUP(A1,PriceList,2)
 @DATE(2024,1,1)
+@SUM(A:C!A1..A10)     <- 3-D: sums A1..A10 on every sheet from A through C
+@SUM(TOTAL)           <- named range (created with /RANGE NAME CREATE)
 +"Total: "&@STRING(@SUM(A1..A10),2)
 ```
 
@@ -126,10 +129,11 @@ current entry reverse-highlighted:
 ### 5.2 The command tree (summary)
 
 - **WORKSHEET** — GLOBAL (LABEL-PREFIX, ZERO-SUPPRESS, FORMAT, RECALCULATION
-  AUTO/MANUAL/ITERATION, PROTECTION), INSERT/DELETE COLUMN/ROW, ERASE, COLUMN-WIDTH
-  SET/RESET, HIDE/UNHIDE, WINDOW HORIZONTAL/VERTICAL/CLEAR/SYNC/UNSYNC/CHANGE, TITLES
-  BOTH/HORIZONTAL/VERTICAL/CLEAR, STATUS, PAGE
+  AUTO/MANUAL/ITERATION, PROTECTION), INSERT/DELETE COLUMN/ROW/SHEET, ERASE,
+  COLUMN-WIDTH SET/RESET, HIDE/UNHIDE, WINDOW HORIZONTAL/VERTICAL/CLEAR/SYNC/UNSYNC/CHANGE,
+  TITLES BOTH/HORIZONTAL/VERTICAL/CLEAR, STATUS, PAGE
 - **RANGE** — FORMAT, ERASE, NAME (CREATE/DELETE/LABELS/RESET/TABLE), JUSTIFY, LABEL,
+  BACKSOLVE (solve a formula cell to a target value by adjusting a variable cell),
   PROTECT/UNPROTECT, INPUT, TRANSPOSE, VALUE, SEARCH
 - **COPY / MOVE** — source range → destination anchor
 - **FILE** — SAVE, LOAD, COMBINE (COPY/ADD/SUBTRACT), XTRACT, ERASE, LIST, IMPORT
@@ -153,8 +157,10 @@ The full reference with every prompt is in the
 - `/FILE SAVE name` writes the native **.vg1** (JSON) format: cell raw text, formats,
   column widths, named ranges, recalc mode, cursor/window state, graph definitions —
   with deterministic ordering for clean diffs. `/FILE LOAD` reads `.vg1`, `.wk1`/`.wks`
-  (Lotus 1-2-3 Release 2 binary, formulas best-effort translated from RPN; WK3/WK4 files
-  are accepted with unknown records skipped), `.dif`, and delimited `.txt`.
+  (Lotus 1-2-3 Release 2 binary, formulas best-effort translated from RPN), `.wk3`
+  (Release 3.x: **all sheets** are imported, with sheet names, range names incl. 3-D
+  names, column widths, and formulas incl. cross-sheet/3-D references; password
+  protected files are rejected), `.dif`, and delimited `.txt`.
 - `/FILE XTRACT` exports a range as WK1, DIF, or text.
 - `/FILE COMBINE COPY|ADD|SUBTRACT` merges another file into the current sheet.
 - `/FILE IMPORT DIF|TEXT|NUMBERS` imports at a chosen anchor cell. DIF and text import
@@ -165,7 +171,9 @@ The full reference with every prompt is in the
 ## 7. Printing
 
 `/PRINT FILE name range` writes a text rendering of the range (respecting column widths,
-formats, optional borders and header). `/PRINT PRINTER` pipes the same output to a shell
+formats, optional borders and header). The range may be 3-D (`A:C!A1..B2`), in which
+case each sheet in the span is printed under a `Sheet X` heading. `/PRINT RANGE`
+accepts the same 3-D syntax plus a free-text destination (PRINTER, `|pipe`, file name). `/PRINT PRINTER` pipes the same output to a shell
 command (`|cmd`), `$PAGER`, or `DESCARTES_PRINTER`. `/PRINT LINES-PAGE`, `MARGINS`,
 `BORDERS`, `HEADER` adjust the layout.
 
@@ -209,7 +217,7 @@ disabled on exit. Behaviors:
 | Menu bar item | open dropdown | slide across bar | — |
 | Dropdown item | execute | move highlight | — |
 | Cell | move cursor (submit in POINT mode) | extend selection | edit cell (F2) |
-| Column header | select column | range of columns | auto-fit width |
+| Column header | select column | range of columns / drag right edge to resize width | double-click: auto-fit width |
 | Row gutter | select row | range of rows | — |
 | Content line | F2 into EDIT | — | — |
 | Wheel | scroll one row (Ctrl+wheel: horizontal) | autoscroll during drags | — |
@@ -221,3 +229,47 @@ protocol simply stay keyboard-only; unexpected mouse bytes never leak into cell 
 
 F1 shows the function-key help screen in a centered bordered window; any key returns.
 `/WORKSHEET STATUS` shows the current cell, recalc mode, cell count, and CALC state.
+
+## 12. Macros
+
+A macro is a cell whose text starts with `{`. It runs the 1-2-3 `{...}` command
+language: commands in braces, keystrokes as plain text between them.
+
+**Writing and running one:**
+
+1. Enter a macro cell, e.g. in `A1`: `{GOTO B1}{LET B1, 42}{ENTER}`
+2. Assign it to a key: `/RANGE NAME CREATE`, name `M`, range `A1`.
+3. Press **Alt+M** in READY mode to run it. (Alt+letter with no matching
+   single-letter name is passed through as ordinary input.)
+
+**Commands:**
+
+| Command | Effect |
+| --- | --- |
+| `{GOTO cell}` | move the cursor |
+| `{LET cell, value}` / `{PUT ...}` | enter a value/formula/label into a cell (value may be a formula, e.g. `{LET A1, =B1*2}`) |
+| `{BEEP}` | audible beep |
+| `{RECALC}` | force full recalculation |
+| `{WAIT secs}` | pause (capped at 5 s) |
+| `{SYSTEM command}` | run a shell command in the SYSTEM window |
+| `{BRANCH cell}` | jump to another macro cell (no return) |
+| `{CALL cell}` / `{RETURN}` | call a macro as a subroutine |
+| `{HALT}` | stop the macro |
+| `{QUIT}` | quit the application |
+| `{IF expr} ... {ELSE} ... {END}` | conditional block; `expr` is a normal 1-2-3 formula evaluated at the macro cell (nestable) |
+| `{LOOK}` | no-op (1-2-3 compatibility) |
+| `{INPUT}` | pause; you edit the `/RANGE INPUT` range and press Enter, then the macro continues |
+| `{GETNUMBER "prompt", cell}` / `{GETLABEL ...}` | show prompt in the control panel, store your answer (number/text) into `cell`, macro continues |
+| `{MENUBRANCH cell}` | feed another cell's text as menu keystrokes (e.g. `'/FR`) |
+| `{DEFINE name:range}` | create a range name at runtime (3-D ranges allowed: `{DEFINE ALL: A:B!A1..A1}`) |
+| `{FOR counter, start, end[, step]} ... {FOREND}` | loop; the counter cell is set each iteration; `{FORBREAK}` exits early; loops nest |
+
+**Special keys:** `{LEFT} {RIGHT} {UP} {DOWN} {HOME} {ENDKEY} {PGUP} {PGDN} {INS}
+{DEL} {BS} {TAB} {ENTER} {ESC} {F1}`–`{F12}`. Note `{END}` closes an `IF` block;
+use `{ENDKEY}` for the End key. Any text outside braces is typed into the app
+keystroke by keystroke, so a macro can drive menus, entry, and navigation, e.g.
+`{F2}{BS}{BS}7{ENTER}`.
+
+**Limits:** macros are capped at 10000 steps and 16 `CALL`/`BRANCH` depth levels,
+so a runaway macro stops with a `Macro:` error instead of hanging. Macro cells
+are ordinary label cells and save/load with `.vg1` like anything else.

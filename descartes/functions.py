@@ -738,6 +738,55 @@ def _trim(args, ctx):
     return s if isinstance(s, Error) else " ".join(s.split())
 
 
+@func("FIND")
+def _find(args, ctx):
+    """@FIND(search, string[, start]): 1-based position, ERR if absent."""
+    if len(args) < 2:
+        return ERR
+    needle = to_text(_scalar(args[0], ctx))
+    hay = to_text(_scalar(args[1], ctx))
+    start = int(to_num(args[2])) if len(args) > 2 else 1
+    if start < 1:
+        return ERR
+    i = hay.find(needle, start - 1)
+    return float(i + 1) if i >= 0 else ERR
+
+
+@func("EXACT")
+def _exact(args, ctx):
+    if len(args) < 2:
+        return ERR
+    a = to_text(_scalar(args[0], ctx))
+    b = to_text(_scalar(args[1], ctx))
+    return 1.0 if a == b else 0.0
+
+
+@func("PROPER")
+def _proper(args, ctx):
+    s = to_text(_scalar(args[0], ctx)) if args else ""
+    return re.sub(r"[A-Za-z]+", lambda m: m.group(0).capitalize(), s)
+
+
+@func("CLEAN")
+def _clean(args, ctx):
+    s = to_text(_scalar(args[0], ctx)) if args else ""
+    return "".join(ch for ch in s if ord(ch) >= 32 or ch in "\t")
+
+
+@func("REPLACE")
+def _replace(args, ctx):
+    """@REPLACE(original, start, n, new): replace n chars at 1-based start."""
+    if len(args) < 4:
+        return ERR
+    s = to_text(_scalar(args[0], ctx))
+    start = int(to_num(args[1]))
+    n = int(to_num(args[2]))
+    new = to_text(_scalar(args[3], ctx))
+    if start < 1 or n < 0:
+        return ERR
+    return s[:start - 1] + new + s[start - 1 + n:]
+
+
 @func("REPEAT")
 def _repeat(args, ctx):
     s = text_arg(args[0], ctx) if args else ""
@@ -805,7 +854,7 @@ def _date(args, ctx):
     if y < 100:
         y += 1900
     if (y, m, d) == (1900, 2, 29):
-        return 60.0  # Python cannot represent Lotus's fictitious leap day
+        return 60.0    # the historical fictitious leap day, serial 60
     try:
         return float(_fmt.date_to_lotus(_dt.date(y, m, d)))
     except ValueError:
@@ -1112,6 +1161,33 @@ def _cell_fn(args, ctx):
         f = cell.fmt if cell is not None else None
         return (f or {}).get("type", "general")
     return ERR
+
+
+@func("S")
+def _s_fn(args, ctx):
+    if not args:
+        return ERR
+    v = _scalar(args[0], ctx)
+    if isinstance(v, Error):
+        return v
+    return v if isinstance(v, str) else ""
+
+
+@func("N")
+def _n_fn(args, ctx):
+    if not args:
+        return ERR
+    v = _scalar(args[0], ctx)
+    if isinstance(v, Error):
+        return v
+    if v is None or isinstance(v, str):
+        return 0.0
+    return float(v)
+
+
+@func("CELLPOINTER")
+def _cellpointer_fn(args, ctx):
+    return _cell_fn(list(args), ctx)
 
 
 @func("COLS")

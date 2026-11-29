@@ -24,6 +24,7 @@ descartes/
   data_cmd.py     /DATA FILL, SORT, QUERY, TABLE, FREQUENCY, REGRESSION (pure logic)
   persist.py      .vg1 native JSON, WK1 import/export, DIF, TEXT/NUMBERS import
   fmt.py          number/date display formatting codes + Lotus date serials + WK1 fmt byte
+  macro.py        1-2-3 `{...}` macro language interpreter (pure logic, drives the App)
 ```
 
 **Portability rule:** only `screen.py` and `keys.py` import `curses`. Everything else is
@@ -33,8 +34,8 @@ pure logic and is unit-tested without a terminal (fake-curses harness drives the
 
 - Grid limits (Release 3.1): **256 columns A..IV x 8192 rows**. Cell address =
   letters + 1-based row (`A1..IV8192`). Internally cells are keyed
-  `(sheet_name, col, row)` with zero-based `col`/`row`, so later phases can add
-  multi-sheet and 3-D ranges without migration; a file currently holds a single sheet.
+  `(sheet_name, col, row)` with zero-based `col`/`row`; files hold multiple sheets
+  (A, B, C, ...), each a `Worksheet`, with cross-sheet and 3-D references.
 - Column widths: per-column 0-240 chars, global default **9**; width affects display
   only, never storage. Row height is one screen line.
 - `Cell`:
@@ -90,7 +91,19 @@ pure logic and is unit-tested without a terminal (fake-curses harness drives the
   ```
 
 - Parentheses; function calls `@NAME(arg, ...)` (also `@NA` with no parentheses).
-- A leading `+` is the formula indicator, not an operator.
+- A leading `+` is the formula indicator, not an operator. Parenthesization depth is
+  capped (100); deeper nesting is a syntax error, not a crash.
+- Sheet-qualified refs: `B!A1` (single sheet), 3-D ranges `A:C!A1..B2` (sheets A through
+  C inclusive; `$` allowed on sheet names, e.g. `$A:$C!A1`). A 3-D range inside a
+  function aggregates over all sheets in the span (`@SUM(A:C!A1..B2)`); in scalar
+  context it resolves to the active sheet if it is in the span, else the span's first
+  sheet. Copy/shift keeps the sheet span; insert/delete adjusts the cell corners.
+- Range names (created with `/RANGE NAME CREATE`) are usable directly in formulas:
+  `+@SUM(TOTAL)`, `+TOTAL*2`. Names are 1-15 chars, letter/underscore start, and must
+  not look like a cell address (`A1`) or sheet-qualified ref (`A!A1`). Names may target
+  another sheet (`B!A1..B2`) or a 3-D span (`A:C!A1..B2`); an unknown name evaluates to
+  ERR. Names are not shifted by /COPY and edits inside a named range propagate to
+  formulas using it.
 - A range used in a scalar context resolves by implicit intersection with the formula
   cell (single-row/single-column ranges intersect by column/row); otherwise the first
   cell of the range is used.
@@ -101,11 +114,11 @@ Numeric/statistical: `@SUM @AVG @COUNT @MAX @MIN @STD @VAR @SQRT @ROUND @INT @AB
 @LN @LOG(x[,base]) @PI @SIN @COS @TAN @ASIN @ACOS @ATAN @MOD @RAND`
 
 Logic/lookup: `@IF @HLOOKUP @VLOOKUP @INDEX @CHOOSE @ISERR @ISNA @ISNUMBER @ISSTRING @ERR
-@NA`
+@NA @S @N`
 
 String/date: `@LENGTH @STRING @VALUE @LEFT @RIGHT @MID @UPPER @LOWER @TRIM @REPEAT @CHAR
-@CODE @DATE @DATEVALUE @NOW @TIME @YEAR @MONTH @DAY @TODAY` (plus `@HOUR @MINUTE @SECOND
-@COLS @ROWS`)
+@CODE @FIND @EXACT @PROPER @CLEAN @REPLACE @DATE @DATEVALUE @NOW @TIME @YEAR @MONTH @DAY
+@TODAY` (plus `@HOUR @MINUTE @SECOND @COLS @ROWS @CELL @CELLPOINTER`)
 
 Financial: `@FV @PV @NPV @IRR @TERM @RATE @PAYMENT`
 
@@ -121,7 +134,10 @@ numbers as true; blanks, labels, `ERR`, and `NA` are false. Financial functions 
 `@TERM(payments,interest,future-value)`, `@RATE(future-value,present-value,term)`, and
 `@IRR(guess,range)`. `@DATE(y,m,d)` maps years < 100 to 19yy; date serials use the
 Lotus epoch (serial 1 = 1900-01-01, with the historical fictitious 1900-02-29 at serial
-60, so 1900-03-01 = 61).
+60, so 1900-03-01 = 61) — serial 60 also *displays* as 29-Feb-1900 and
+`@YEAR/@MONTH/@DAY(60)` return 1900/2/29. `@S` returns the label text of a cell
+("" for numbers), `@N` the number (0 for labels); `@CELLPOINTER` is `@CELL` on the
+cell containing the formula.
 
 The 1-2-3 **sort order** for `/DATA SORT` and `/FIND` is distinct from general text
 comparison: numbers first, then text as digits `0-9` < `A-Z` < `a-z` (implemented as
@@ -171,11 +187,11 @@ Mono terminals use `A_REVERSE` for the menu/panel/highlight/cursor pairs.
 
 | pair | fg/bg | used for |
 | --- | --- | --- |
-| 1 | white/black | worksheet background, column headers, row gutter |
+| 1 | white/black | worksheet background |
 | 2 | white/blue | menu bar (blank blue bar in READY) and dropdown boxes |
 | 3 | black/white + bold | highlighted menu item, dialog cursor, POINT range |
-| 4 | white/black | column headers, row gutter |
-| 5 | white/black + bold | current column header / row, frozen title cols |
+| 4 | black/white | column headers, row gutter (reverse video, as in 1-2-3) |
+| 5 | black/white + bold | current column header / row, frozen title cols |
 | 6 | red/white | error messages |
 | 7 | black/white + bold | cursor cell (reverse video, as in 1-2-3) |
 | 8 | black/cyan | control panel (rows 2-3) and indicator line (row 23) |
@@ -196,8 +212,8 @@ Top level: `WORKSHEET RANGE COPY MOVE FILE PRINT GRAPH DATA SYSTEM ADD-IN`
   GLOBAL  LABEL-PREFIX | COL-PREFIX | ZERO-SUPPRESS | FORMAT
           RECALCULATION  AUTO | MANUAL | ITERATION (prompt: count)
           PROTECTION  ENABLE | DISABLE
-  INSERT  COLUMN | ROW          (prompt: cell)
-  DELETE  COLUMN | ROW          (prompt: cell)
+  INSERT  COLUMN | ROW (cell) | SHEET
+  DELETE  COLUMN | ROW (cell) | SHEET (name)
 
 INSERT/DELETE adjust formula references like 1-2-3: every reference (including `$`
 absolute ones) at or beyond the edit point shifts by the inserted/deleted amount, ranges
@@ -211,11 +227,21 @@ becomes `@ERR()` (`engine.adjust_refs`).
   STATUS | PAGE
 /RANGE
   FORMAT (range, then choice FIXED/SCIENTIFIC/CURRENCY/PERCENT/COMMA/GENERAL/TEXT/DATE/TIME/HIDDEN)
-  ERASE (range) | JUSTIFY (range) | LABEL (range, LEFT/CENTER/RIGHT)
-  NAME  CREATE (name, range) | DELETE (name) | LABELS (range, LEFT/RIGHT/TOP/BOTTOM) | RESET | TABLE
+  ERASE (range) | JUSTIFY (range; rotates each row one cell right, rightmost wraps
+        to the leftmost column, formula refs shifted) | LABEL (range, LEFT/CENTER/RIGHT)
+  NAME  CREATE (name, range; range may be sheet-qualified `B!A1..B2` or 3-D `A:C!A1..B2`)
+        | DELETE (name) | LABELS (range, LEFT/RIGHT/TOP/BOTTOM — label taken from the
+          named edge, range is the rest of that row/column) | RESET | TABLE
   PROTECT | UNPROTECT (range) | INPUT (range)
   TRANSPOSE (range, dest cell) | VALUE (range, dest cell) | SEARCH (range, text)
-/COPY | /MOVE                  (source range, dest anchor/range; tiling on multiples)
+  BACKSOLVE (target cell, target value, variable cell; secant goal-seek on the
+        active sheet — sets the variable cell so the target formula hits the value;
+        restores the variable cell and reports an error when no solution exists)
+/COPY | /MOVE                  (source range, dest anchor/range; tiling on multiples;
+        source/dest may be sheet-qualified `B!A1..B2` or 3-D `A:C!A1..B2` — a 3-D source
+        copies sheet-by-sheet onto a 3-D destination of the same size, or onto the
+        active sheet when the destination is 2-D; /MOVE clears the source sheets)
+/WORKSHEET GLOBAL FORMAT        (choice; sets the sheet-wide default format)
 /FILE
   SAVE | SAVE-AS (file) | LOAD (file)
   COMBINE  COPY | ADD | SUBTRACT  (file, range-in-file, dest cell)
@@ -223,12 +249,14 @@ becomes `@ERR()` (`engine.adjust_refs`).
   IMPORT  DIF | TEXT | NUMBERS (file, anchor cell)
   DIRECTORY (path) | QUIT (exit the program)
 /PRINT
-  PRINTER (device or |command, range) | FILE (file, range) | RANGE (range, PRINTER|FILE)
+  PRINTER (device or |command, range) | FILE (file, range)
+  RANGE (range, destination: PRINTER, |pipe-command, or a file name)
   LINES-PAGE (n) | MARGINS (l r t b) | BORDERS (YES/NO) | HEADER (text)
 /GRAPH
   TYPE  LINE | BAR | XY | STACKED-BAR | PIE
   X-RANGE (range) | A..F (range, name) | RESET | VIEW | SAVE (name)
-  OPTIONS  LEGEND (text) | TITLES (text) | GRID | SCALE
+  OPTIONS  LEGEND (text) | FORMAT (text) | TITLES (text) | GRID (toggles horizontal
+        and vertical gridlines) | SCALE (auto)
 /DATA
   FILL (range, start, step, stop)
   TABLE  1-VARIABLE (range, input cell) | 2-VARIABLE (range, row cell, col cell)
@@ -257,6 +285,7 @@ accept typed text or POINT-mode selection (Enter on an empty entry switches to P
 | Backspace | erase cell | delete char | — | back one level | delete char / previous prompt |
 | arrows | move | move entry cursor (L/R) | move | navigate | move entry cursor |
 | PgUp/PgDn/Home/End | scroll/jump | cursor to start/end | move | — | — |
+| Ctrl+PgUp / Ctrl+PgDn | previous / next sheet (wraps) | | | | |
 | F1 | help screen | | | | |
 | F2 / double-click | EDIT | | | | |
 | F9 | force recalc | | | | |
@@ -274,9 +303,16 @@ macOS/BSD for snappy Alt-keys.
 
 - Enabled at startup by writing `ESC[?1000h ESC[?1006h`; disabled in a `finally` and on
   SIGTERM/SIGHUP with `ESC[?1006l ESC[?1000l`.
-- Parsed manually in `keys.py::MouseParser` (SGR 1006 `ESC[<Cb;Cx;Cy M/m`, legacy 1000
-  `ESC[M Cb Cx Cy`), normalized to `MouseEvent(x, y, button, press, release, click_count
-  (<=400 ms double/triple), drag, wheel_up, wheel_down, modifiers)`.
+- Parsed manually — brute force, not via ncurses: `App.run` reads raw bytes from the tty
+  (`keys.py::RawReader`, `os.read` + `select`) and decodes everything itself — SGR 1006
+  `ESC[<Cb;Cx;Cy M/m`, legacy 1000 `ESC[M Cb Cx Cy`, CSI/SS3 key sequences, UTF-8 — so
+  mouse works even when terminfo claims `kmous` and ncurses would otherwise eat the
+  bytes. Normalized to `MouseEvent(x, y, button, press, release, click_count
+  (<=400 ms double/triple), drag, wheel_up, wheel_down, modifiers)`. Set
+  `DESCARTES_RAW_INPUT=0` to fall back to the curses `getch` path (`read_event` +
+  `MouseParser`). Terminal resizes are detected by polling `os.get_terminal_size`.
+  Unknown/unmatched escape sequences are swallowed whole (never leak into cell entry),
+  and tty EOF ends the input loop cleanly.
 - Behavior table in [user manual §10](user-manual.md#10-mouse).
 - tmux >= 3.2 with `set -g mouse on` passes 1006 through (origin = pane); TERM=screen*
   without mouse support is detected and the app stays keyboard-only; malformed mouse
@@ -308,11 +344,8 @@ definitions, print settings, and window split/titles.
 
 Record stream: `{u16 opcode LE, u16 length LE, payload[length]}`, terminated by EOF
 (0x0001). BOF (0x0000) carries the version word (writer emits 0x0406; readers accept
-0x0404/0x0405/0x0406 and the WK3-style 4-byte `0x0005 0x0806`). Cell records are decoded
-for the WK1/WKS opcode family below (payload = fmt byte, col u16, row u16, ...); WK3/WK4
-files are accepted and their unknown records skipped record-by-record, which decodes the
-first sheet's cell records when they use WK1-family opcodes — other records are ignored
-gracefully (documented limitation). Cell records:
+0x0404/0x0405/0x0406). Cell records are decoded
+for the WK1/WKS opcode family below (payload = fmt byte, col u16, row u16, ...). Cell records:
 
 | opcode | record | payload after col/row |
 | --- | --- | --- |
@@ -342,6 +375,32 @@ The WK1 format byte: bit 7 protected, bits 4-6 type (0 fixed, 1 sci, 2 currency,
 from the byte; export takes it from `Cell.protected` and preserves it for every format
 family. 0xFF/0x7F are treated as default. BLANK records preserve formatting and protection
 on empty cells. See `fmt.wk1_byte_to_fmt`.
+
+### 10.2b WK3 (Lotus 1-2-3 Release 3.x binary) — multi-sheet import
+
+Detected by the first BOF (0x0000) version word >= 0x1000 with subtype 0x0004.
+A WK3 file is a sequence of sheet blocks, each `BOF .. EOF` (0x0001); every cell
+record carries a tab index (`col u16, row u16, tab u16`) so cells land on the right
+sheet. Records handled: 0x0007 COLUMNWIDTH (u8 tab, u8 window2, u16, then
+col/width byte pairs), 0x0009 USERRANGE (u16 type, 16-byte name, 4x u16 range, and
+for 3-D names 2 extra u16 tab indices), 0x0014 ERR, 0x0015 NA, 0x0016 LABEL (addr,
+prefix char, NUL-terminated CP437 string), 0x0017 NUMBER (addr, f64), 0x0018
+SMALLNUM (addr, i16 Lotus compressed float), 0x0019 FORMULA (addr, f64 cached,
+u16 token length, WK3 RPN), 0x001B subtype 14000 = sheet name (u16 tab +
+NUL-terminated name; sheet names are uppercased to match formula refs).
+Password-protected files (0x0002) are rejected with an error.
+
+WK3 formula RPN opcodes: 0x00 10-byte x87 extended float, 0x01 16-bit compressed
+number, 0x02 cell ref (relbits u8, row u16, tab u8, col u8), 0x03 range ref
+(relbits + 2x (row,tab,col)), 0x04/0x05 named-range refs (NUL-terminated name),
+0x06-0x08 error refs, 0x09 add-in function (unsupported -> cached value),
+0x0A end, 0x0B braces, 0x0C i16 const, 0x0D string, 0x0E nop, 0x0F-0x1E
+operators (the WK1 operator set shifted by +7), 0x1F+ the same function opcodes
+as WK1. Refs whose tab differs from the formula's sheet are emitted sheet-qualified
+(`B!A1`, `A:C!A1..B2`). Anything unparseable falls back to the cached result.
+WK3 *writing* is not implemented (the native .vg1 is multi-sheet; WK1 export is
+single-sheet by nature and writes the active sheet, with 3-D formulas exported
+as their cached NUMBER values).
 
 ### 10.3 DIF / TEXT / NUMBERS
 
@@ -375,5 +434,33 @@ The acceptance walkthrough of the spec is driven end-to-end in
 
 ## 13. Non-goals
 
-Macros (3.1 `{commands}`), multi-sheet printing and 3-D ranges, backsolver, mouse
-column-resize handles, color beyond text modes, multi-line cells.
+Color beyond text modes, multi-line cells, WK3 *writing*, real Lotus .add add-ins
+(`/ADD-IN` reports they are unsupported). Everything else from the earlier gap list
+is implemented: multi-sheet workbooks and WK3 multi-sheet import, 3-D ranges and
+names, cross-sheet /COPY, multi-sheet (3-D) print ranges, Lotus-style implicit
+intersection, 3-D refs narrowed on sheet delete, sort ref remapping, /RANGE
+BACKSOLVE, /RANGE INPUT + interactive macro commands, mouse column-resize, MEM
+indicator, and the `{...}` macro language (incl. FOR/FOREND/FORBREAK loops).
+
+## 14. Macros (`{...}` command language)
+
+A macro is a label cell whose raw text starts with `{`. It is assigned to a key the
+1-2-3 way: create a single-letter range name (`/RANGE NAME CREATE` with name `M` and
+the macro cell as the range), then press **Alt+M** in READY.
+
+Tokenizer (`macro.py::tokenize_macro`): `{COMMAND args}` commands, `{KEY}` special
+keys (`{LEFT} {RIGHT} {UP} {DOWN} {HOME} {ENDKEY} {PGUP} {PGDN} {INS} {DEL} {BS}
+{TAB} {ENTER} {ESC} {F1}..{F12}`), and bare text between commands is sent to the app
+as keystrokes. Commands: `GOTO cell`, `LET cell,value` (also `PUT`), `BEEP`,
+`RECALC`, `WAIT secs`, `SYSTEM command`, `BRANCH cell`, `CALL cell` / `RETURN`,
+`HALT`, `QUIT` (quits the app), `IF expr` / `ELSE` / `END` (nestable blocks), `LOOK`
+(no-op), `INPUT` (pauses; the user edits the `/RANGE INPUT` range and presses Enter),
+`GETNUMBER "prompt", cell` / `GETLABEL` (prompt in the control panel, answer stored
+into the cell, macro resumes), `MENUBRANCH cell` (feeds the cell's text as menu
+keystrokes), `DEFINE name:range` (creates a range name, 3-D aware),
+`{FOR counter, start, end[, step]} ... {FOREND}` loops (nestable, `{FORBREAK}` exits).
+Unknown commands halt with a `Macro:` error.
+
+The runner (`MacroRunner`) drives the real UI through `app.handle`, with a step cap
+(10000) and CALL depth cap (16); runaway macros raise `MacroError` instead of hanging.
+Macro cells persist in `.vg1` as ordinary labels.
