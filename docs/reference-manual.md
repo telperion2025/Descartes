@@ -110,10 +110,18 @@ String/date: `@LENGTH @STRING @VALUE @LEFT @RIGHT @MID @UPPER @LOWER @TRIM @REPE
 Financial: `@FV @PV @NPV @IRR @TERM @RATE @PAYMENT`
 
 Semantics notes: `@STD`/`@VAR` are sample statistics (n-1); `@HLOOKUP`/`@VLOOKUP` use
-1-2-3 approximate matching on a sorted key row/column (exact match wins); ranges inside
-statistical functions ignore text/blank cells; `@DATE(y,m,d)` maps years < 100 to
-19yy; date serials use the Lotus epoch (serial 1 = 1900-01-01, with the historical
-fictitious 1900-02-29 at serial 60, so 1900-03-01 = 61).
+1-2-3 approximate matching on sorted **numeric** keys (exact match wins; label keys
+must match exactly). Their column/row offsets and `@CHOOSE`'s selector and `@INDEX`'s
+offsets are zero-based, and out-of-range offsets return `ERR`. Ranges inside statistical
+functions ignore text/blank cells, while `@COUNT` counts nonblank cells (including
+labels and errors). `@MID` takes a zero-based start offset. `@IF` treats only nonzero
+numbers as true; blanks, labels, `ERR`, and `NA` are false. Financial functions use
+1-2-3 argument order and positive cash flows: `@PV(payments,interest,term)`,
+`@FV(payments,interest,term)`, `@PAYMENT(principal,interest,term[,future-value])`,
+`@TERM(payments,interest,future-value)`, `@RATE(future-value,present-value,term)`, and
+`@IRR(guess,range)`. `@DATE(y,m,d)` maps years < 100 to 19yy; date serials use the
+Lotus epoch (serial 1 = 1900-01-01, with the historical fictitious 1900-02-29 at serial
+60, so 1900-03-01 = 61).
 
 The 1-2-3 **sort order** for `/DATA SORT` and `/FIND` is distinct from general text
 comparison: numbers first, then text as digits `0-9` < `A-Z` < `a-z` (implemented as

@@ -509,7 +509,7 @@ class RangeValue:
 
 
 class RefVal:
-    """A cell/range reference passed structurally (for @CELL)."""
+    """A cell/range reference passed structurally (for @CELL / @COUNT)."""
 
     __slots__ = ("c", "r")
     _is_ref = True
@@ -636,21 +636,28 @@ def compile_node(node):
         return lambda ctx: _pct(f(ctx), ctx)
     if kind == "func":
         name = node[1]
-        if name == "CELL":
-            # @CELL needs the reference itself, not its value
+        structural = {
+            # These functions need cell references themselves, not their values.
+            "CELL": {"cell", "range"},
+            # A single blank cell still counts as one entry in 1-2-3.
+            "COUNT": {"cell"},
+        }.get(name, set())
+        if structural:
             parts = []
             for a in node[2]:
-                if a[0] == "cell":
-                    parts.append(("static", RefVal(a[1], a[2])))
-                elif a[0] == "range":
-                    parts.append(("static", RefVal(a[1][0], a[1][1])))
+                if a[0] in structural:
+                    if a[0] == "cell":
+                        parts.append(("static", RefVal(a[1], a[2])))
+                    else:
+                        c, r = a[1][0]
+                        parts.append(("static", RefVal(c, r)))
                 else:
                     parts.append(("fn", compile_node(a)))
 
-            def call_cell(ctx, parts=parts, name=name):
+            def call_structural(ctx, parts=parts, name=name):
                 args = [p[1] if p[0] == "static" else p[1](ctx) for p in parts]
                 return F.call(name, args, ctx)
-            return call_cell
+            return call_structural
         argfns = [compile_node(a) for a in node[2]]
         return lambda ctx: F.call(name, [af(ctx) for af in argfns], ctx)
     raise FormulaSyntaxError(f"cannot compile {kind}")

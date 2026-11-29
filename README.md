@@ -75,7 +75,7 @@ without a terminal.
 
 ```sh
 python3 -m pip install pytest     # test-only dependency
-python3 -m pytest                 # 122 tests: logic + fake-curses UI + golden snapshots
+python3 -m pytest                 # 244 passed, 4 skipped: logic + fake-curses UI + golden snapshots
 ```
 
 The suite covers the spec's acceptance walkthrough end-to-end (entry/`@SUM`, `/COPY`
