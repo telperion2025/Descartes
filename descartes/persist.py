@@ -15,10 +15,12 @@ sheet names (0x1B/14000) and range names (0x09 USERRANGE, 3-D aware).
 from __future__ import annotations
 
 import json
+import math
 import struct
 
 from . import fmt as _fmt
 from .engine import Engine, FormulaSyntaxError, parse, serialize
+from .functions import Error
 from .grid import (EMPTY, FORMULA, LABEL, NUMBER, Cell, Worksheet,
                    col_index, col_letters, format_address, format_range,
                    normalize_corners, parse_address, parse_number_literal,
@@ -33,9 +35,17 @@ VG1_VERSION = 1
 # ---------------------------------------------------------------------------
 
 def save_vg1(path, sheets: dict[str, Worksheet], names: dict | None = None,
-             cursor=(0, 0), recalc_mode="auto", iterations=0, graphs=None,
+             cursor=(0, 0), recalc_mode=None, iterations=None, graphs=None,
              print_settings=None, window=None, active=None):
     """Write the native .vg1 JSON file. Deterministic ordering (sheet,row,col)."""
+    if sheets:
+        first = next(iter(sheets.values()))
+        if recalc_mode is None:
+            recalc_mode = first.recalc_mode
+        if iterations is None:
+            iterations = first.iterations
+    recalc_mode = recalc_mode or "auto"
+    iterations = iterations or 0
     doc = {
         "format": VG1_FORMAT,
         "version": VG1_VERSION,
@@ -55,10 +65,12 @@ def save_vg1(path, sheets: dict[str, Worksheet], names: dict | None = None,
             cells.append(ws.cells[(c, r)].to_dict(c, r))
         doc["sheets"][name] = {
             "cells": cells,
-            "columns": {str(c): w for c, w in sorted(ws.widths.items())},
+            "columns": {str(c): w for c, w in
+                        sorted(ws.widths.items(), key=lambda kv: kv[0])},
             "global_format": ws.global_fmt,
             "protection": ws.protection,
             "label_prefix": ws.label_prefix,
+            "col_prefix": ws.col_prefix,
             "zero_suppress": ws.zero_suppress,
         }
     for name in sorted(names or {}):
@@ -71,7 +83,7 @@ def save_vg1(path, sheets: dict[str, Worksheet], names: dict | None = None,
             nd["sheets"] = list(n["sheets"])
         doc["names"][name] = nd
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=1, sort_keys=False, ensure_ascii=False)
+        json.dump(doc, f, indent=1, sort_keys=True, ensure_ascii=False)
         f.write("\n")
 
 
@@ -92,27 +104,34 @@ def load_vg1(path):
         ws.global_fmt = sdata.get("global_format")
         ws.protection = bool(sdata.get("protection", False))
         ws.label_prefix = sdata.get("label_prefix", "'")
+        ws.col_prefix = sdata.get("col_prefix", "^")
         ws.zero_suppress = bool(sdata.get("zero_suppress", False))
         sheets[name] = ws
     names = {}
     for name, n in doc.get("names", {}).items():
         (c1, r1), (c2, r2) = n["range"]
-        entry = {"sheet": n.get("sheet", "A"), "range": ((c1, r1), (c2, r2))}
+        entry = {"sheet": n.get("sheet", "A"),
+                 "range": ((int(c1), int(r1)), (int(c2), int(r2)))}
         if n.get("sheets"):
             entry["sheets"] = list(n["sheets"])
         names[name] = entry
     recalc = doc.get("recalc", {})
+    recalc_mode = recalc.get("mode", "auto")
+    iterations = int(recalc.get("iterations", 0))
+    for ws in sheets.values():
+        ws.recalc_mode = recalc_mode
+        ws.iterations = iterations
     c = doc.get("cursor", [0, 0])
     return {
         "sheets": sheets,
         "names": names,
-        "recalc_mode": recalc.get("mode", "auto"),
-        "iterations": int(recalc.get("iterations", 0)),
+        "recalc_mode": recalc_mode,
+        "iterations": iterations,
         "cursor": (int(c[0]), int(c[1])),
         "active": doc.get("active"),
         "graphs": doc.get("graphs", []),
-        "print": doc.get("print", {}),
-        "window": doc.get("window", {}),
+        "print": dict(doc.get("print") or {}),
+        "window": dict(doc.get("window") or {}),
     }
 
 
@@ -132,11 +151,19 @@ def attach_engine(sheet: Worksheet) -> Engine:
 WK1_BOF = 0x0000
 WK1_EOF = 0x0001
 WK1_CALCMODE = 0x0002
+WK1_COLW1 = 0x0008
+WK1_NAME = 0x000B
+WK1_BLANK = 0x000C
 WK1_INTEGER = 0x000D
 WK1_NUMBER = 0x000E
 WK1_LABEL = 0x000F
 WK1_FORMULA = 0x0010
-WK1_COLW1 = 0x0008
+WK1_PROTEC = 0x0024
+WK1_CALCCOUNT = 0x002F
+
+# Lotus WK1 special doubles for formula/value error results.
+_WK1_ERR_DOUBLE = float("inf")
+_WK1_NA_DOUBLE = float("-inf")
 
 # RPN token -> (infix template). None means unsupported for text translation.
 _WK1_OPS = {
@@ -144,7 +171,7 @@ _WK1_OPS = {
     0x0C: ("bin", "/"), 0x0D: ("bin", "^"), 0x0E: ("bin", "="), 0x0F: ("bin", "<>"),
     0x10: ("bin", "<="), 0x11: ("bin", ">="), 0x12: ("bin", "<"), 0x13: ("bin", ">"),
     0x14: ("bin", "#AND#"), 0x15: ("bin", "#OR#"), 0x16: ("un", "#NOT#"),
-    0x17: ("bin", "&"),
+    0x17: ("un", "+"),  # unary plus (ignored by Lotus, preserved as a no-op)
 }
 _WK1_FUNCS = {
     0x1F: ("NA", 0), 0x20: ("ERR", 0),
@@ -186,6 +213,43 @@ def _makecoord(orig: int, coord: int) -> int:
     if coord & 0x8000:
         coord = coord - 0x10000 + orig
     return coord & 0x3FFF
+
+
+def _decode_cell_fmt(byte: int):
+    """Return (fmt, protected) from a WK1 format byte."""
+    fmt = _fmt.wk1_byte_to_fmt(byte)
+    protected = bool(fmt and fmt.pop("protected", False))
+    return fmt, protected
+
+
+def _error_from_double(v: float):
+    """WK1 encodes cached ERR as +inf and NA as -inf."""
+    if math.isinf(v):
+        return Error("ERR" if v > 0 else "NA")
+    return None
+
+
+def _cached_double(value) -> float:
+    """Encode a computed cell result as the WK1 cached double."""
+    if getattr(value, "_is_lotus_error", False):
+        return _WK1_NA_DOUBLE if value.code == "NA" else _WK1_ERR_DOUBLE
+    if isinstance(value, (int, float)) and not isinstance(value, bool) \
+            and math.isfinite(value):
+        return float(value)
+    return 0.0
+
+
+def _format_byte(cell: Cell) -> int:
+    """Encode a Cell's format and protection as one WK1 format byte."""
+    return _fmt.fmt_to_wk1_byte(cell.fmt, protected=cell.protected)
+
+
+def _label_prefix_byte(cell: Cell) -> bytes:
+    """Choose the WK1 label prefix, preferring the cell's alignment."""
+    prefix = {"left": "'", "center": "^", "right": '"'}.get(cell.align)
+    if prefix is None and cell.raw and cell.raw[0] in "'^\"":
+        prefix = cell.raw[0]
+    return (prefix or "'").encode("cp437")
 
 
 def _rpn_to_infix(tokens: bytes, row: int, col: int):
@@ -232,7 +296,10 @@ def _rpn_to_infix(tokens: bytes, row: int, col: int):
             stack.append(str(v))
             i += 3
         elif op == 0x06:
-            j = tokens.index(0, i + 1)
+            try:
+                j = tokens.index(0, i + 1)
+            except ValueError:
+                return "", False
             s = tokens[i + 1:j].decode("cp437", "replace")
             stack.append('"' + s.replace('"', '""') + '"')
             i = j + 1
@@ -248,7 +315,12 @@ def _rpn_to_infix(tokens: bytes, row: int, col: int):
                 if not stack:
                     return "", False
                 a = stack.pop()
-                stack.append(f"({sym}{a})" if sym == "-" else f"(#NOT#{a})")
+                if sym == "+":
+                    stack.append(a)  # Lotus ignores unary +
+                elif sym == "#NOT#":
+                    stack.append(f"(#NOT#{a})")
+                else:
+                    stack.append(f"({sym}{a})")
             i += 1
         elif op in _WK1_FUNCS:
             name, nargs = _WK1_FUNCS[op]
@@ -280,55 +352,87 @@ def read_wk1(path) -> dict:
     ws = Worksheet("A")
     names: dict = {}
     recalc_mode = "auto"
+    iterations = 0
     for opcode, payload in _wk1_records(data):
         if opcode == WK1_EOF:
             break
         if opcode == WK1_BOF:
             continue
         if opcode == WK1_CALCMODE and payload:
-            recalc_mode = "manual" if payload[0] else "auto"
+            # Lotus: 0x00 = manual, 0xFF = automatic.
+            recalc_mode = "auto" if payload[0] == 0xFF else "manual"
+        elif opcode == WK1_CALCCOUNT and payload:
+            iterations = int(payload[0])
+        elif opcode == WK1_PROTEC and payload:
+            ws.protection = bool(payload[0])
         elif opcode == WK1_COLW1 and len(payload) >= 3:
             col = struct.unpack_from("<H", payload, 0)[0]
             ws.widths[col] = payload[2]
+        elif opcode == WK1_NAME and len(payload) >= 24:
+            name = payload[:16].split(b"\0")[0].decode("cp437", "replace").strip()
+            if name:
+                c1, r1, c2, r2 = struct.unpack_from("<HHHH", payload, 16)
+                names[name] = {"sheet": "A", "range": ((c1, r1), (c2, r2))}
+        elif opcode == WK1_BLANK and len(payload) >= 5:
+            fmt, protected = _decode_cell_fmt(payload[0])
+            col, row = struct.unpack_from("<HH", payload, 1)
+            ws.cells[(col, row)] = Cell(raw=None, kind=EMPTY, fmt=fmt,
+                                        protected=protected)
         elif opcode == WK1_INTEGER and len(payload) >= 7:
-            fmt = _fmt.wk1_byte_to_fmt(payload[0])
+            fmt, protected = _decode_cell_fmt(payload[0])
             col, row = struct.unpack_from("<HH", payload, 1)
             (v,) = struct.unpack_from("<h", payload, 5)
-            cell = Cell(raw=str(v), kind=NUMBER, value=float(v), fmt=fmt)
+            cell = Cell(raw=str(v), kind=NUMBER, value=float(v), fmt=fmt,
+                        protected=protected)
             ws.cells[(col, row)] = cell
         elif opcode == WK1_NUMBER and len(payload) >= 13:
-            fmt = _fmt.wk1_byte_to_fmt(payload[0])
+            fmt, protected = _decode_cell_fmt(payload[0])
             col, row = struct.unpack_from("<HH", payload, 1)
             (v,) = struct.unpack_from("<d", payload, 5)
-            cell = Cell(raw=_fmt.general_number(v), kind=NUMBER, value=v, fmt=fmt)
+            err = _error_from_double(v)
+            if err is not None:
+                cell = Cell(raw="@" + err.code + "()", kind=FORMULA, value=err,
+                            fmt=fmt, protected=protected)
+            else:
+                cell = Cell(raw=_fmt.storage_number(v), kind=NUMBER, value=v,
+                            fmt=fmt, protected=protected)
             ws.cells[(col, row)] = cell
         elif opcode == WK1_LABEL and len(payload) >= 6:
-            fmt = _fmt.wk1_byte_to_fmt(payload[0])
+            fmt, protected = _decode_cell_fmt(payload[0])
             col, row = struct.unpack_from("<HH", payload, 1)
             prefix = chr(payload[5]) if payload[5:6] else "'"
             text = payload[6:].split(b"\0")[0].decode("cp437", "replace")
             align = {"'": "left", "^": "center", '"': "right"}.get(prefix)
-            cell = Cell(raw=prefix + text, kind=LABEL, value=text, fmt=fmt, align=align)
+            cell = Cell(raw=prefix + text, kind=LABEL, value=text, fmt=fmt,
+                        protected=protected, align=align)
             ws.cells[(col, row)] = cell
         elif opcode == WK1_FORMULA and len(payload) >= 15:
-            fmt = _fmt.wk1_byte_to_fmt(payload[0])
+            fmt, protected = _decode_cell_fmt(payload[0])
             col, row = struct.unpack_from("<HH", payload, 1)
             (cached,) = struct.unpack_from("<d", payload, 5)
             (flen,) = struct.unpack_from("<H", payload, 13)
             tokens = payload[15:15 + flen]
             text, ok = _rpn_to_infix(tokens, row, col)
             if ok:
-                cell = Cell(raw="+" + text, kind=FORMULA, value=None, fmt=fmt)
+                cell = Cell(raw="+" + text, kind=FORMULA, value=None, fmt=fmt,
+                            protected=protected)
             else:
-                cell = Cell(raw=_fmt.general_number(cached), kind=NUMBER,
-                            value=cached, fmt=fmt)
+                err = _error_from_double(cached)
+                if err is not None:
+                    cell = Cell(raw="@" + err.code + "()", kind=FORMULA,
+                                value=err, fmt=fmt, protected=protected)
+                else:
+                    cell = Cell(raw=_fmt.storage_number(cached), kind=NUMBER,
+                                value=cached, fmt=fmt, protected=protected)
             ws.cells[(col, row)] = cell
         # all other records are skipped (window/print/graph settings)
+    ws.recalc_mode = recalc_mode
+    ws.iterations = iterations
     return {
         "sheets": {"A": ws},
         "names": names,
         "recalc_mode": recalc_mode,
-        "iterations": 0,
+        "iterations": iterations,
         "cursor": (0, 0),
         "graphs": [],
         "print": {},
@@ -707,48 +811,72 @@ def _infix_to_rpn(ast, row: int, col: int) -> bytes | None:
     return bytes(out)
 
 
-def write_wk1(path, sheet: Worksheet, engine: Engine | None = None):
+def write_wk1(path, sheet: Worksheet, engine: Engine | None = None,
+              names: dict | None = None):
     """Export a worksheet as a WK1 (Release 2.x) binary file."""
     out = bytearray()
     out += struct.pack("<HHH", WK1_BOF, 2, 0x0406)   # BOF, len 2, version 0x0406
-    out += struct.pack("<HHB", WK1_CALCMODE, 1, 0 if sheet.recalc_mode == "auto" else 1)
+    # Lotus: 0x00 = manual, 0xFF = automatic.
+    out += struct.pack("<HHB", WK1_CALCMODE, 1,
+                       0xFF if sheet.recalc_mode == "auto" else 0x00)
+    if sheet.protection:
+        out += struct.pack("<HHB", WK1_PROTEC, 1, 1)
+    if sheet.iterations:
+        out += struct.pack("<HHB", WK1_CALCCOUNT, 1, min(255, int(sheet.iterations)))
+    for name in sorted(names or {}):
+        (c1, r1), (c2, r2) = normalize_corners(*names[name]["range"])
+        raw = name.encode("cp437", "replace")[:15]
+        payload = raw.ljust(16, b"\0") + struct.pack("<HHHH", c1, r1, c2, r2)
+        out += struct.pack("<HH", WK1_NAME, len(payload)) + payload
     for col in sorted(sheet.widths):
         out += struct.pack("<HHHB", WK1_COLW1, 3, col, sheet.widths[col])
     for (c, r) in sorted(sheet.cells, key=lambda k: (k[1], k[0])):
         cell = sheet.cells[(c, r)]
-        fb = _fmt.fmt_to_wk1_byte(cell.fmt)
+        fb = _format_byte(cell)
+        if cell.is_empty:
+            # WK1 BLANK records carry formatting/protection for empty cells.
+            if cell.fmt is not None or cell.protected:
+                out += struct.pack("<HH", WK1_BLANK, 5)
+                out += struct.pack("<BHH", fb, c, r)
+            continue
         if cell.kind == LABEL:
             text = (cell.value or "")
-            prefix = cell.raw[0] if cell.raw and cell.raw[0] in "'^\"" else "'"
-            payload = struct.pack("<BHH", fb, c, r) + prefix.encode("cp437") + \
+            payload = struct.pack("<BHH", fb, c, r) + _label_prefix_byte(cell) + \
                 text.encode("cp437", "replace") + b"\0"
             out += struct.pack("<HH", WK1_LABEL, len(payload)) + payload
         elif cell.kind == FORMULA:
             comp = engine.formulas.get((c, r)) if engine is not None else None
             tokens = _infix_to_rpn(comp.ast, r, c) if comp is not None else None
+            cached = _cached_double(cell.value)
             if tokens is None and comp is None:
-                try:
-                    parse(cell.raw)
-                except FormulaSyntaxError:
+                if getattr(cell.value, "_is_lotus_error", False):
+                    fallback = "@NA()" if cell.value.code == "NA" else "@ERR()"
                     try:
-                        tokens = _infix_to_rpn(parse("+@ERR()"), r, c)
+                        tokens = _infix_to_rpn(parse("+" + fallback), r, c)
                     except FormulaSyntaxError:
                         tokens = None
-            value = cell.value if isinstance(cell.value, (int, float)) \
-                and not isinstance(cell.value, bool) else 0.0
+                else:
+                    try:
+                        parse(cell.raw)
+                    except FormulaSyntaxError:
+                        try:
+                            tokens = _infix_to_rpn(parse("+@ERR()"), r, c)
+                        except FormulaSyntaxError:
+                            tokens = None
             if tokens is None:
-                payload = struct.pack("<BHH", fb, c, r) + struct.pack("<d", float(value))
+                payload = struct.pack("<BHH", fb, c, r) + struct.pack("<d", cached)
                 out += struct.pack("<HH", WK1_NUMBER, len(payload)) + payload
             else:
-                payload = struct.pack("<BHH", fb, c, r) + struct.pack("<dH", float(value), len(tokens)) + tokens
+                payload = struct.pack("<BHH", fb, c, r) + \
+                    struct.pack("<dH", cached, len(tokens)) + tokens
                 out += struct.pack("<HH", WK1_FORMULA, len(payload)) + payload
-        elif isinstance(cell.value, (int, float)) and not isinstance(cell.value, bool):
-            v = float(cell.value)
-            if v == int(v) and abs(v) < 32768:
-                payload = struct.pack("<BHHh", fb, c, r, int(v))
+        else:
+            cached = _cached_double(cell.value)
+            if math.isfinite(cached) and cached == int(cached) and abs(cached) < 32768:
+                payload = struct.pack("<BHHh", fb, c, r, int(cached))
                 out += struct.pack("<HH", WK1_INTEGER, len(payload)) + payload
             else:
-                payload = struct.pack("<BHHd", fb, c, r, v)
+                payload = struct.pack("<BHHd", fb, c, r, cached)
                 out += struct.pack("<HH", WK1_NUMBER, len(payload)) + payload
     out += struct.pack("<HH", WK1_EOF, 0)
     with open(path, "wb") as f:
@@ -790,7 +918,7 @@ def read_dif(path) -> Worksheet:
             if i + 1 < n:
                 try:
                     v = float(lines[i + 1].strip())
-                    ws.set_entry(col, row, _fmt.general_number(v))
+                    ws.set_entry(col, row, _fmt.storage_number(v))
                 except ValueError:
                     pass
                 i += 2
@@ -828,9 +956,9 @@ def write_dif(path, sheet: Worksheet, corner1=(0, 0), corner2=None):
             cell = sheet.cells.get((c, r))
             if cell is None or cell.kind == EMPTY or cell.kind == FORMULA:
                 v = cell.value if cell is not None else None
-                if isinstance(v, (int, float)):
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
                     lines.append("V")
-                    lines.append(_fmt.general_number(float(v)))
+                    lines.append(_fmt.storage_number(float(v)))
                 else:
                     lines.append("V")
                     lines.append("0")
@@ -839,7 +967,7 @@ def write_dif(path, sheet: Worksheet, corner1=(0, 0), corner2=None):
                 lines.append('"' + cell.value.replace('"', '""') + '"')
             else:
                 lines.append("V")
-                lines.append(_fmt.general_number(float(cell.value)))
+                lines.append(_fmt.storage_number(float(cell.value)))
         lines.append("-1,0")
     lines.append("EOD")
     with open(path, "w", encoding="utf-8") as f:
@@ -872,15 +1000,17 @@ def read_text_import(path, numbers_only=False) -> Worksheet:
                     v = float(field[:-1] if field.endswith("%") else field)
                     if field.endswith("%"):
                         v /= 100.0
-                    ws.set_entry(col, row, _fmt.general_number(v))
+                    ws.set_entry(col, row, _fmt.storage_number(v))
                 except ValueError:
                     pass
             elif len(field) >= 2 and field.startswith('"') and field.endswith('"'):
                 ws.set_entry(col, row, "'" + field[1:-1].replace('""', '"'))
-            elif parse_number_literal(field) is not None:
-                ws.set_entry(col, row, field)
             else:
-                ws.set_entry(col, row, "'" + field)
+                v = parse_number_literal(field)
+                if v is not None:
+                    ws.set_entry(col, row, _fmt.storage_number(v))
+                else:
+                    ws.set_entry(col, row, "'" + field)
             col += 1
         row += 1
     return ws

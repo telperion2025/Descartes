@@ -617,11 +617,15 @@ def adjust_refs(node, axis: str, pos: int, delta: int, delete: bool = False):
             return None
         return v
 
-    def adj_corner(corner):
+    def adj_corner(corner, upper):
         c, r, ac, ar = corner
         nv = adj(c if axis == "col" else r)
         if nv is None:
-            nv = pos
+            # A lower corner inside the deleted band lands on the first
+            # surviving cell after it; an upper corner lands on the last
+            # surviving cell before it. Using `pos` for both makes ranges
+            # one cell too wide after deletion.
+            nv = max(0, pos - 1 if upper else pos)
         if axis == "col":
             return (nv, r, ac, ar)
         return (c, nv, ac, ar)
@@ -638,7 +642,13 @@ def adjust_refs(node, axis: str, pos: int, delta: int, delete: bool = False):
             return ("cell", nv, r, ac, ar)
         return ("cell", c, nv, ac, ar)
     if kind == "range":
-        return ("range", adj_corner(node[1]), adj_corner(node[2]))
+        c1 = adj_corner(node[1], False)
+        c2 = adj_corner(node[2], True)
+        if (c2[0], c2[1]) < (c1[0], c1[1]):
+            # The whole range was inside the deleted band: collapse it
+            # rather than leaving an inverted range that evaluates to 0.
+            c2 = (c1[0], c1[1], c2[2], c2[3])
+        return ("range", c1, c2)
     if kind == "cell3d":
         c, r, ac, ar = node[2], node[3], node[4], node[5]
         nv = adj(c if axis == "col" else r)
@@ -648,7 +658,11 @@ def adjust_refs(node, axis: str, pos: int, delta: int, delete: bool = False):
             return ("cell3d", node[1], nv, r, ac, ar)
         return ("cell3d", node[1], c, nv, ac, ar)
     if kind == "range3d":
-        return ("range3d", node[1], adj_corner(node[2]), adj_corner(node[3]))
+        c1 = adj_corner(node[2], False)
+        c2 = adj_corner(node[3], True)
+        if (c2[0], c2[1]) < (c1[0], c1[1]):
+            c2 = (c1[0], c1[1], c2[2], c2[3])
+        return ("range3d", node[1], c1, c2)
     if kind == "bin":
         return ("bin", node[1], adjust_refs(node[2], axis, pos, delta, delete),
                 adjust_refs(node[3], axis, pos, delta, delete))
@@ -757,7 +771,7 @@ class Range3D:
 
 
 class RefVal:
-    """A cell/range reference passed structurally (for @CELL)."""
+    """A cell/range reference passed structurally (for @CELL / @COUNT)."""
 
     __slots__ = ("c", "r")
     _is_ref = True
@@ -930,25 +944,31 @@ def compile_node(node):
         return lambda ctx: _pct(f(ctx), ctx)
     if kind == "func":
         name = node[1]
-        if name == "CELL":
-            # @CELL needs the reference itself, not its value
+        structural = {
+            # These functions need cell references themselves, not their values.
+            "CELL": {"cell", "range", "cell3d", "range3d"},
+            # A single blank cell still counts as one entry in 1-2-3.
+            "COUNT": {"cell"},
+        }.get(name, set())
+        if structural:
             parts = []
             for a in node[2]:
-                if a[0] == "cell":
-                    parts.append(("static", RefVal(a[1], a[2])))
-                elif a[0] == "range":
-                    parts.append(("static", RefVal(a[1][0], a[1][1])))
-                elif a[0] == "cell3d":
-                    parts.append(("static", RefVal(a[2], a[3])))
-                elif a[0] == "range3d":
-                    parts.append(("static", RefVal(a[2][0], a[2][1])))
+                if a[0] in structural:
+                    if a[0] == "cell":
+                        parts.append(("static", RefVal(a[1], a[2])))
+                    elif a[0] == "range":
+                        parts.append(("static", RefVal(a[1][0], a[1][1])))
+                    elif a[0] == "cell3d":
+                        parts.append(("static", RefVal(a[2], a[3])))
+                    elif a[0] == "range3d":
+                        parts.append(("static", RefVal(a[2][0], a[2][1])))
                 else:
                     parts.append(("fn", compile_node(a)))
 
-            def call_cell(ctx, parts=parts, name=name):
+            def call_structural(ctx, parts=parts, name=name):
                 args = [p[1] if p[0] == "static" else p[1](ctx) for p in parts]
                 return F.call(name, args, ctx)
-            return call_cell
+            return call_structural
         argfns = [compile_node(a) for a in node[2]]
         return lambda ctx: F.call(name, [af(ctx) for af in argfns], ctx)
     raise FormulaSyntaxError(f"cannot compile {kind}")
@@ -1093,6 +1113,11 @@ class Engine:
             for corners in comp.ranges:
                 range_deps.append((corners[0], corners[1], key))
         indeg = {}
+        # A single edge map drives the topological walk. Building it from the
+        # same distinct dependency set used for `indeg` avoids decrementing a
+        # formula twice when a cell is referenced both directly and via a
+        # range (or via two overlapping ranges).
+        edges: dict[tuple[int, int], set] = defaultdict(set)
         for key, comp in self.formulas.items():
             deps = {r for r in comp.refs if r in fset}
             for (c1, c2) in comp.ranges:
@@ -1106,21 +1131,18 @@ class Engine:
                         if _range_contains(c1, c2, fk):
                             deps.add(fk)
             indeg[key] = len(deps)
+            for dep in deps:
+                edges[dep].add(key)
         queue = [k for k in self.formulas if indeg[k] == 0]
         order = []
         while queue:
             k = queue.pop()
             order.append(k)
-            for dep in dependents.get(k, ()):
+            for dep in edges.get(k, ()):
                 if dep in indeg:
                     indeg[dep] -= 1
                     if indeg[dep] == 0:
                         queue.append(dep)
-            for (c1, c2, fkey) in range_deps:
-                if fkey in indeg and _range_contains(c1, c2, k):
-                    indeg[fkey] -= 1
-                    if indeg[fkey] == 0:
-                        queue.append(fkey)
         cyclic = fset - set(order)
         self.dependents = dependents
         self.range_dependents = range_deps
@@ -1167,22 +1189,23 @@ class Engine:
         targets = set(self.formulas) if force else set(self.dirty)
         if not targets and not force:
             return False
-        if self.cyclic and self.iterations > 0:
-            # iterative calculation: reset participants so a previous ERR
-            # does not poison the iteration
-            for k in self.cyclic:
+        cyc_targets = {k for k in self.cyclic if k in targets or force}
+        if cyc_targets and self.iterations > 0:
+            # Iterative calculation: reset only the cyclic cells that are
+            # actually being recalculated. Resetting every cyclic cell would
+            # wipe unrelated loops on an ordinary edit.
+            for k in cyc_targets:
                 cell = self.sheet.cells.get(k)
                 if cell is not None:
                     cell.value = None
             for _ in range(self.iterations):
-                for k in self.cyclic:
-                    if k in targets or force:
-                        self._eval(k)
+                for k in cyc_targets:
+                    self._eval(k)
         for k in self.order:
             if k in targets:
                 self._eval(k)
-        for k in self.cyclic:
-            if (k in targets or force) and self.iterations == 0:
+        for k in cyc_targets:
+            if self.iterations == 0:
                 cell = self.sheet.cells.get(k)
                 if cell is not None:
                     cell.value = F.ERR

@@ -108,6 +108,8 @@ def sort_range(sheet: Worksheet, engine: Engine, rng, keys):
         r = r1 + new_r
         for c_off, old_cell in enumerate(rows[old_i]):
             c = c1 + c_off
+            if not sheet.can_write(c, r):
+                continue
             if old_cell is None:
                 sheet.clear_cell(c, r)
             else:
@@ -252,7 +254,8 @@ def query(sheet: Worksheet, engine: Engine, input_rng, crit_rng,
     if action == "delete":
         for r in reversed(matches):
             for c in range(ic1, ic2 + 1):
-                sheet.clear_cell(c, r)
+                if sheet.can_write(c, r):
+                    sheet.clear_cell(c, r)
         engine.register_all()
         engine.recalc(force=True)
     elif action == "extract" and output_rng is not None:
@@ -261,7 +264,8 @@ def query(sheet: Worksheet, engine: Engine, input_rng, crit_rng,
         out_r = or1
         # header row
         for i, h in enumerate(headers):
-            sheet.set_entry(oc1 + i, out_r, str(h) if h is not None else "")
+            if sheet.can_write(oc1 + i, out_r):
+                sheet.set_entry(oc1 + i, out_r, str(h) if h is not None else "")
         engine.note_edit((oc1, out_r))
         out_r += 1
         for r in matches:
@@ -272,6 +276,8 @@ def query(sheet: Worksheet, engine: Engine, input_rng, crit_rng,
                 seen.add(key)
             for i in range(ic2 - ic1 + 1):
                 src = sheet.cells.get((ic1 + i, r))
+                if not sheet.can_write(oc1 + i, out_r):
+                    continue
                 if src is None:
                     sheet.clear_cell(oc1 + i, out_r)
                 else:

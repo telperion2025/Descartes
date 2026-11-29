@@ -127,10 +127,7 @@ def numeric_values(args):
             elif isinstance(a, (int, float)):
                 nums.append(float(a))
             else:
-                try:
-                    nums.append(float(str(a).strip().rstrip("%")))
-                except ValueError:
-                    return ERR
+                return ERR
     return nums
 
 
@@ -148,9 +145,11 @@ def lotus_compare(a, b):
     a_num = isinstance(a, (int, float)) and not isinstance(a, bool)
     b_num = isinstance(b, (int, float)) and not isinstance(b, bool)
     if a is None:
-        a_num, a = not b_num, (0.0 if b_num else "")
+        a_num = b_num
+        a = 0.0 if b_num else ""
     if b is None:
-        b_num, b = not a_num, (0.0 if a_num else "")
+        b_num = a_num
+        b = 0.0 if a_num else ""
     if a_num and b_num:
         return -1 if a < b else (0 if a == b else 1)
     if a_num != b_num:
@@ -220,15 +219,16 @@ def _avg(args, ctx):
 
 @func("COUNT")
 def _count(args, ctx):
-    e = propagate(args)
-    if e:
-        return e
+    """Count nonblank entries; a single cell reference counts even when blank."""
     n = 0
     for a in args:
+        if getattr(a, "_is_ref", False):
+            n += 1  # structural cell reference, including a blank one
+            continue
         values = getattr(a, "values", None)
         if callable(values):
-            n += sum(1 for v in values() if isinstance(v, (int, float)) and not isinstance(v, bool))
-        elif isinstance(a, (int, float)) and not isinstance(a, bool):
+            n += sum(1 for v in values() if v is not None)
+        elif a is not None:
             n += 1
     return float(n)
 
@@ -257,6 +257,9 @@ def _min(args, ctx):
 
 @func("VAR")
 def _var(args, ctx):
+    e = propagate(args)
+    if e:
+        return e
     nums = numeric_values(args)
     if isinstance(nums, Error):
         return nums
@@ -276,7 +279,7 @@ def _std(args, ctx):
 
 @func("SQRT")
 def _sqrt(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     if isinstance(x, Error):
         return x
     if x < 0:
@@ -286,8 +289,8 @@ def _sqrt(args, ctx):
 
 @func("ROUND")
 def _round(args, ctx):
-    x = to_num(args[0]) if args else ERR
-    n = to_num(args[1]) if len(args) > 1 else 0.0
+    x = num_arg(args[0], ctx) if args else ERR
+    n = num_arg(args[1], ctx) if len(args) > 1 else 0.0
     if isinstance(x, Error):
         return x
     if isinstance(n, Error):
@@ -298,7 +301,7 @@ def _round(args, ctx):
 
 @func("INT")
 def _int(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     if isinstance(x, Error):
         return x
     return float(math.floor(x))
@@ -306,7 +309,7 @@ def _int(args, ctx):
 
 @func("ABS")
 def _abs(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     if isinstance(x, Error):
         return x
     return abs(x)
@@ -314,7 +317,7 @@ def _abs(args, ctx):
 
 @func("EXP")
 def _exp(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     if isinstance(x, Error):
         return x
     try:
@@ -325,7 +328,7 @@ def _exp(args, ctx):
 
 @func("LN")
 def _ln(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     if isinstance(x, Error):
         return x
     if x <= 0:
@@ -335,8 +338,8 @@ def _ln(args, ctx):
 
 @func("LOG")
 def _log(args, ctx):
-    x = to_num(args[0]) if args else ERR
-    base = to_num(args[1]) if len(args) > 1 else 10.0
+    x = num_arg(args[0], ctx) if args else ERR
+    base = num_arg(args[1], ctx) if len(args) > 1 else 10.0
     if isinstance(x, Error):
         return x
     if isinstance(base, Error):
@@ -353,19 +356,19 @@ def _pi(args, ctx):
 
 @func("SIN")
 def _sin(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     return x if isinstance(x, Error) else math.sin(x)
 
 
 @func("COS")
 def _cos(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     return x if isinstance(x, Error) else math.cos(x)
 
 
 @func("TAN")
 def _tan(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     if isinstance(x, Error):
         return x
     try:
@@ -376,7 +379,7 @@ def _tan(args, ctx):
 
 @func("ASIN")
 def _asin(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     if isinstance(x, Error):
         return x
     if not -1 <= x <= 1:
@@ -386,7 +389,7 @@ def _asin(args, ctx):
 
 @func("ACOS")
 def _acos(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     if isinstance(x, Error):
         return x
     if not -1 <= x <= 1:
@@ -396,14 +399,14 @@ def _acos(args, ctx):
 
 @func("ATAN")
 def _atan(args, ctx):
-    x = to_num(args[0]) if args else ERR
+    x = num_arg(args[0], ctx) if args else ERR
     return x if isinstance(x, Error) else math.atan(x)
 
 
 @func("ATAN2")
 def _atan2(args, ctx):
-    y = to_num(args[0]) if args else ERR
-    x = to_num(args[1]) if len(args) > 1 else ERR
+    y = num_arg(args[0], ctx) if args else ERR
+    x = num_arg(args[1], ctx) if len(args) > 1 else ERR
     if isinstance(y, Error):
         return y
     if isinstance(x, Error):
@@ -413,8 +416,8 @@ def _atan2(args, ctx):
 
 @func("MOD")
 def _mod(args, ctx):
-    a = to_num(args[0]) if args else ERR
-    b = to_num(args[1]) if len(args) > 1 else ERR
+    a = num_arg(args[0], ctx) if args else ERR
+    b = num_arg(args[1], ctx) if len(args) > 1 else ERR
     if isinstance(a, Error):
         return a
     if isinstance(b, Error):
@@ -441,12 +444,9 @@ def _is_range(v):
 def _if(args, ctx):
     if not args:
         return ERR
-    cond = to_num(_scalar(args[0], ctx))
-    if isinstance(cond, Error):
-        return cond
-    if cond != 0:
-        return args[1] if len(args) > 1 else 0.0
-    return args[2] if len(args) > 2 else 0.0
+    if condition_true(args[0], ctx):
+        return _scalar(args[1], ctx) if len(args) > 1 else 0.0
+    return _scalar(args[2], ctx) if len(args) > 2 else 0.0
 
 
 def _scalar(v, ctx):
@@ -455,20 +455,50 @@ def _scalar(v, ctx):
     return v
 
 
+def num_arg(v, ctx):
+    """Numeric scalar argument: apply documented range implicit intersection."""
+    return to_num(_scalar(v, ctx))
+
+
+def text_arg(v, ctx):
+    """Text scalar argument; errors ripple instead of being stringified."""
+    v = _scalar(v, ctx)
+    if isinstance(v, Error):
+        return v
+    return to_text(v)
+
+
+def condition_true(v, ctx):
+    """1-2-3 @IF condition: only nonzero numbers are true."""
+    x = num_arg(v, ctx)
+    return not isinstance(x, Error) and x != 0
+
+
+def offset_arg(v, ctx, size):
+    """Validate a zero-based offset in 0..size-1; ERR for anything else."""
+    x = num_arg(v, ctx)
+    if isinstance(x, Error):
+        return x
+    if x < 0 or x >= size or x != int(x):
+        return ERR
+    return int(x)
+
+
 @func("HLOOKUP")
 def _hlookup(args, ctx):
     if len(args) < 3:
         return ERR
     key = _scalar(args[0], ctx)
     rng = args[1]
-    row_off = to_num(args[2]) if len(args) > 2 else ERR
-    if not _is_range(rng) or isinstance(row_off, Error):
+    if not _is_range(rng):
         return ERR
     c1, r1, c2, r2 = rng.corners
     if isinstance(key, Error):
         return key
-    # exact match wins; otherwise the last column whose key is <= the search key
-    # (1-2-3 approximate-match semantics on a sorted row)
+    row_off = offset_arg(args[2], ctx, r2 - r1 + 1)
+    if isinstance(row_off, Error):
+        return row_off
+    # Exact match wins; approximate matching applies to numeric keys only.
     best = None
     for c in range(c1, c2 + 1):
         kv = ctx.val(c, r1)
@@ -478,6 +508,8 @@ def _hlookup(args, ctx):
             cmp = lotus_compare(key, kv)
         except _Propagate as p:
             return p.err
+        if isinstance(key, str) and cmp != 0:
+            continue
         if cmp == 0:
             best = c
             break
@@ -485,7 +517,7 @@ def _hlookup(args, ctx):
             best = c
     if best is None:
         return ERR
-    return ctx.val(best, r1 + int(row_off) - 1)
+    return ctx.val(best, r1 + row_off)
 
 
 @func("VLOOKUP")
@@ -494,10 +526,14 @@ def _vlookup(args, ctx):
         return ERR
     key = _scalar(args[0], ctx)
     rng = args[1]
-    col_off = to_num(args[2])
-    if not _is_range(rng) or isinstance(col_off, Error) or isinstance(key, Error):
+    if not _is_range(rng):
         return ERR
     c1, r1, c2, r2 = rng.corners
+    if isinstance(key, Error):
+        return key
+    col_off = offset_arg(args[2], ctx, c2 - c1 + 1)
+    if isinstance(col_off, Error):
+        return col_off
     best = None
     for r in range(r1, r2 + 1):
         kv = ctx.val(c1, r)
@@ -507,6 +543,8 @@ def _vlookup(args, ctx):
             cmp = lotus_compare(key, kv)
         except _Propagate as p:
             return p.err
+        if isinstance(key, str) and cmp != 0:
+            continue
         if cmp == 0:
             best = r
             break
@@ -514,41 +552,35 @@ def _vlookup(args, ctx):
             best = r
     if best is None:
         return ERR
-    return ctx.val(c1 + int(col_off) - 1, best)
+    return ctx.val(c1 + col_off, best)
 
 
 @func("INDEX")
 def _index(args, ctx):
+    """@INDEX(range, column-offset, row-offset); both offsets are zero-based."""
     if not args:
         return ERR
     rng = args[0]
     if not _is_range(rng):
         return rng
     c1, r1, c2, r2 = rng.corners
-    row = int(to_num(args[1])) if len(args) > 1 and to_num(args[1]) != 0 else 0
-    col = int(to_num(args[2])) if len(args) > 2 and to_num(args[2]) != 0 else 0
-    if row < 0 or col < 0 or row > r2 - r1 + 1 or col > c2 - c1 + 1:
-        return ERR
-    if row == 0 and col == 0:
-        return ctx.val(c1, r1)
-    if row == 0:
-        return ctx.val(c1 + col - 1, r1)
-    if col == 0:
-        return ctx.val(c1, r1 + row - 1)
-    return ctx.val(c1 + col - 1, r1 + row - 1)
+    col = offset_arg(args[1], ctx, c2 - c1 + 1) if len(args) > 1 else 0
+    row = offset_arg(args[2], ctx, r2 - r1 + 1) if len(args) > 2 else 0
+    if isinstance(col, Error):
+        return col
+    if isinstance(row, Error):
+        return row
+    return ctx.val(c1 + col, r1 + row)
 
 
 @func("CHOOSE")
 def _choose(args, ctx):
     if len(args) < 2:
         return ERR
-    i = to_num(args[0])
+    i = offset_arg(args[0], ctx, len(args) - 1)
     if isinstance(i, Error):
         return i
-    i = int(i)
-    if not 1 <= i <= len(args) - 1:
-        return ERR
-    return _scalar(args[i], ctx)
+    return _scalar(args[i + 1], ctx)
 
 
 @func("ISERR")
@@ -591,19 +623,21 @@ def _na(args, ctx):
 
 @func("LENGTH")
 def _length(args, ctx):
-    v = _scalar(args[0], ctx) if args else None
-    return float(len(to_text(v)))
+    v = text_arg(args[0], ctx) if args else ""
+    return v if isinstance(v, Error) else float(len(v))
 
 
 @func("STRING")
 def _string(args, ctx):
     if not args:
         return ERR
-    v = to_num(_scalar(args[0], ctx))
-    dec = int(to_num(args[1])) if len(args) > 1 else 2
+    v = num_arg(args[0], ctx)
+    dec = num_arg(args[1], ctx) if len(args) > 1 else 2.0
     if isinstance(v, Error):
         return v
-    return f"{v:.{max(0, dec)}f}"
+    if isinstance(dec, Error):
+        return dec
+    return f"{v:.{max(0, int(dec))}f}"
 
 
 @func("VALUE")
@@ -616,59 +650,92 @@ def _value(args, ctx):
     if isinstance(v, Error):
         return v
     s = str(v).strip()
+    if not s:
+        return 0.0
     pct = s.endswith("%")
     if pct:
-        s = s[:-1]
-    try:
-        x = float(s)
-    except ValueError:
+        s = s[:-1].strip()
+    s = s.lstrip("$")
+    mixed = re.fullmatch(r"([+-]?\d+)\s+(\d+)/(\d+)", s)
+    if mixed:
+        whole, num, den = mixed.groups()
+        if int(den) == 0:
+            return ERR
+        sign = -1 if whole.startswith("-") else 1
+        x = sign * (abs(int(whole)) + int(num) / int(den))
+    else:
+        try:
+            x = float(s)
+        except ValueError:
+            return ERR
+    if not math.isfinite(x):
         return ERR
     return x / 100.0 if pct else x
 
 
 @func("LEFT")
 def _left(args, ctx):
-    s = to_text(_scalar(args[0], ctx)) if args else ""
-    n = int(to_num(args[1])) if len(args) > 1 else 1
+    s = text_arg(args[0], ctx) if args else ""
+    if isinstance(s, Error):
+        return s
+    n = num_arg(args[1], ctx) if len(args) > 1 else 1.0
+    if isinstance(n, Error):
+        return n
     if n < 0:
         return ERR
-    return s[:n]
+    return s[:int(n)]
 
 
 @func("RIGHT")
 def _right(args, ctx):
-    s = to_text(_scalar(args[0], ctx)) if args else ""
-    n = int(to_num(args[1])) if len(args) > 1 else 1
+    s = text_arg(args[0], ctx) if args else ""
+    if isinstance(s, Error):
+        return s
+    n = num_arg(args[1], ctx) if len(args) > 1 else 1.0
+    if isinstance(n, Error):
+        return n
     if n < 0:
         return ERR
+    n = int(n)
     return s[-n:] if n else ""
 
 
 @func("MID")
 def _mid(args, ctx):
+    """The start-number is a zero-based character offset in 1-2-3."""
     if len(args) < 3:
         return ERR
-    s = to_text(_scalar(args[0], ctx))
-    start = int(to_num(args[1]))
-    length = int(to_num(args[2]))
-    if start < 1 or length < 0:
+    s = text_arg(args[0], ctx)
+    if isinstance(s, Error):
+        return s
+    start = num_arg(args[1], ctx)
+    length = num_arg(args[2], ctx)
+    if isinstance(start, Error):
+        return start
+    if isinstance(length, Error):
+        return length
+    start, length = int(start), int(length)
+    if start < 0 or length < 0:
         return ERR
-    return s[start - 1:start - 1 + length]
+    return s[start:start + length]
 
 
 @func("UPPER")
 def _upper(args, ctx):
-    return to_text(_scalar(args[0], ctx) if args else "").upper()
+    s = text_arg(args[0], ctx) if args else ""
+    return s if isinstance(s, Error) else s.upper()
 
 
 @func("LOWER")
 def _lower(args, ctx):
-    return to_text(_scalar(args[0], ctx) if args else "").lower()
+    s = text_arg(args[0], ctx) if args else ""
+    return s if isinstance(s, Error) else s.lower()
 
 
 @func("TRIM")
 def _trim(args, ctx):
-    return " ".join(to_text(_scalar(args[0], ctx) if args else "").split())
+    s = text_arg(args[0], ctx) if args else ""
+    return s if isinstance(s, Error) else " ".join(s.split())
 
 
 @func("FIND")
@@ -722,8 +789,13 @@ def _replace(args, ctx):
 
 @func("REPEAT")
 def _repeat(args, ctx):
-    s = to_text(_scalar(args[0], ctx)) if args else ""
-    n = int(to_num(args[1])) if len(args) > 1 else 0
+    s = text_arg(args[0], ctx) if args else ""
+    if isinstance(s, Error):
+        return s
+    n = num_arg(args[1], ctx) if len(args) > 1 else 0.0
+    if isinstance(n, Error):
+        return n
+    n = int(n)
     if n < 0 or n > 4096:
         return ERR
     return s * n
@@ -731,27 +803,54 @@ def _repeat(args, ctx):
 
 @func("CHAR")
 def _char(args, ctx):
-    n = int(to_num(args[0])) if args else ERR
-    if isinstance(n, Error) or not 0 <= n <= 255:
+    n = num_arg(args[0], ctx) if args else ERR
+    if isinstance(n, Error):
+        return n
+    n = int(n)
+    if not 0 <= n <= 255:
         return ERR
     return chr(n)
 
 
 @func("CODE")
 def _code(args, ctx):
-    s = to_text(_scalar(args[0], ctx)) if args else ""
+    s = text_arg(args[0], ctx) if args else ""
+    if isinstance(s, Error):
+        return s
     if not s:
         return ERR
     return float(ord(s[0]))
+
+
+def _int_args(args, ctx):
+    """Truncated integer scalar args with range implicit intersection applied."""
+    vals = [num_arg(a, ctx) for a in args]
+    for v in vals:
+        if isinstance(v, Error):
+            return v
+    try:
+        return [int(v) for v in vals]
+    except (ValueError, OverflowError):
+        return ERR
+
+
+def _date_parts(serial):
+    """Calendar parts for a Lotus date serial, including fictitious serial 60."""
+    n = int(serial)
+    if n == 60:
+        return 1900, 2, 29
+    d = _fmt.lotus_to_date(serial)
+    return d.year, d.month, d.day
 
 
 @func("DATE")
 def _date(args, ctx):
     if len(args) < 3:
         return ERR
-    y = int(to_num(args[0]))
-    m = int(to_num(args[1]))
-    d = int(to_num(args[2]))
+    parts = _int_args(args[:3], ctx)
+    if isinstance(parts, Error):
+        return parts
+    y, m, d = parts
     if y < 100:
         y += 1900
     if (y, m, d) == (1900, 2, 29):
@@ -764,7 +863,12 @@ def _date(args, ctx):
 
 @func("DATEVALUE")
 def _datevalue(args, ctx):
-    s = to_text(_scalar(args[0], ctx) if args else "").strip()
+    s = text_arg(args[0], ctx) if args else ""
+    if isinstance(s, Error):
+        return s
+    s = s.strip()
+    if re.fullmatch(r"(?i)(?:0?2/29/1900|29-?feb-?1900|1900-0?2-29)", s):
+        return 60.0
     for fmtstr in ("%m/%d/%Y", "%m/%d/%y", "%d-%b-%Y", "%d-%b-%y",
                    "%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y", "%m-%d-%Y"):
         try:
@@ -789,40 +893,44 @@ def _today(args, ctx):
 def _time(args, ctx):
     if len(args) < 3:
         return ERR
-    h = int(to_num(args[0]))
-    m = int(to_num(args[1]))
-    s = int(to_num(args[2]))
-    total = h * 3600 + m * 60 + s
-    return (total % 86400) / 86400.0
+    parts = _int_args(args[:3], ctx)
+    if isinstance(parts, Error):
+        return parts
+    h, m, s = parts
+    if not 0 <= h <= 23 or not 0 <= m <= 59 or not 0 <= s <= 59:
+        return ERR
+    return (h * 3600 + m * 60 + s) / 86400.0
+
+
+def _date_extract(args, ctx, index):
+    v = num_arg(args[0], ctx) if args else ERR
+    if isinstance(v, Error):
+        return v
+    try:
+        parts = _date_parts(v)
+    except (ValueError, OverflowError):
+        return ERR
+    return float(parts[index])
 
 
 @func("YEAR")
 def _year(args, ctx):
-    v = to_num(_scalar(args[0], ctx)) if args else ERR
-    if isinstance(v, Error):
-        return v
-    return float(_fmt.lotus_to_ymd(v)[0])
+    return _date_extract(args, ctx, 0)
 
 
 @func("MONTH")
 def _month(args, ctx):
-    v = to_num(_scalar(args[0], ctx)) if args else ERR
-    if isinstance(v, Error):
-        return v
-    return float(_fmt.lotus_to_ymd(v)[1])
+    return _date_extract(args, ctx, 1)
 
 
 @func("DAY")
 def _day(args, ctx):
-    v = to_num(_scalar(args[0], ctx)) if args else ERR
-    if isinstance(v, Error):
-        return v
-    return float(_fmt.lotus_to_ymd(v)[2])
+    return _date_extract(args, ctx, 2)
 
 
 @func("HOUR")
 def _hour(args, ctx):
-    v = to_num(_scalar(args[0], ctx)) if args else ERR
+    v = num_arg(args[0], ctx) if args else ERR
     if isinstance(v, Error):
         return v
     return float(_fmt.serial_to_datetime(v).hour)
@@ -830,7 +938,7 @@ def _hour(args, ctx):
 
 @func("MINUTE")
 def _minute(args, ctx):
-    v = to_num(_scalar(args[0], ctx)) if args else ERR
+    v = num_arg(args[0], ctx) if args else ERR
     if isinstance(v, Error):
         return v
     return float(_fmt.serial_to_datetime(v).minute)
@@ -838,7 +946,7 @@ def _minute(args, ctx):
 
 @func("SECOND")
 def _second(args, ctx):
-    v = to_num(_scalar(args[0], ctx)) if args else ERR
+    v = num_arg(args[0], ctx) if args else ERR
     if isinstance(v, Error):
         return v
     return float(_fmt.serial_to_datetime(v).second)
@@ -848,79 +956,120 @@ def _second(args, ctx):
 # Financial
 # ---------------------------------------------------------------------------
 
+def _money_args(args, ctx, count):
+    """Numeric financial arguments with range implicit intersection applied."""
+    vals = [num_arg(a, ctx) for a in args[:count]]
+    for v in vals:
+        if isinstance(v, Error):
+            return v
+    return vals
+
+
 @func("PV")
 def _pv(args, ctx):
-    rate = to_num(args[0]) if len(args) > 0 else ERR
-    nper = to_num(args[1]) if len(args) > 1 else ERR
-    pmt = to_num(args[2]) if len(args) > 2 else 0.0
-    if isinstance(rate, Error) or isinstance(nper, Error) or isinstance(pmt, Error):
+    """@PV(payments, interest, term): present value of an annuity."""
+    if len(args) < 3:
+        return ERR
+    vals = _money_args(args, ctx, 3)
+    if isinstance(vals, Error):
+        return vals
+    pmt, rate, nper = vals
+    if rate <= -1 or nper == 0:
         return ERR
     if rate == 0:
-        return -(pmt * nper)
-    return -(pmt * (1 - (1 + rate) ** -nper) / rate)
+        return pmt * nper
+    return pmt * (1 - (1 + rate) ** -nper) / rate
 
 
 @func("FV")
 def _fv(args, ctx):
-    rate = to_num(args[0]) if len(args) > 0 else ERR
-    nper = to_num(args[1]) if len(args) > 1 else ERR
-    pmt = to_num(args[2]) if len(args) > 2 else 0.0
-    if isinstance(rate, Error) or isinstance(nper, Error) or isinstance(pmt, Error):
+    """@FV(payments, interest, term): future value of an annuity."""
+    if len(args) < 3:
+        return ERR
+    vals = _money_args(args, ctx, 3)
+    if isinstance(vals, Error):
+        return vals
+    pmt, rate, nper = vals
+    if rate <= -1:
         return ERR
     if rate == 0:
-        return -(pmt * nper)
-    return -(pmt * ((1 + rate) ** nper - 1) / rate)
+        return pmt * nper
+    return pmt * ((1 + rate) ** nper - 1) / rate
 
 
 @func("PAYMENT")
 def _payment(args, ctx):
-    rate = to_num(args[0]) if len(args) > 0 else ERR
-    nper = to_num(args[1]) if len(args) > 1 else ERR
-    pv = to_num(args[2]) if len(args) > 2 else ERR
-    fv = to_num(args[3]) if len(args) > 3 else 0.0
-    if any(isinstance(x, Error) for x in (rate, nper, pv, fv)):
+    """@PAYMENT(principal, interest, term[, future-value])."""
+    if len(args) < 3:
+        return ERR
+    vals = _money_args(args, ctx, 3)
+    if isinstance(vals, Error):
+        return vals
+    pv, rate, nper = vals
+    fv = num_arg(args[3], ctx) if len(args) > 3 else 0.0
+    if isinstance(fv, Error):
+        return fv
+    if rate <= -1 or nper == 0:
         return ERR
     if rate == 0:
-        return -(pv + fv) / nper
-    return -(pv * (1 + rate) ** nper + fv) * rate / ((1 + rate) ** nper - 1)
+        return (pv + fv) / nper
+    growth = (1 + rate) ** nper
+    return (pv * growth + fv) * rate / (growth - 1)
 
 
 @func("NPV")
 def _npv(args, ctx):
     if not args:
         return ERR
-    rate = to_num(args[0])
+    e = propagate(args)
+    if e:
+        return e
+    rate = num_arg(args[0], ctx)
     if isinstance(rate, Error):
         return rate
-    total = 0.0
-    n = 1
-    for v in flatten(args[1:]):
-        x = to_num(v)
-        if isinstance(x, Error):
-            continue
-        total += x / (1 + rate) ** n
-        n += 1
-    return total
+    flows = numeric_values(args[1:])
+    if isinstance(flows, Error):
+        return flows
+    if rate <= -1:
+        return ERR
+    return math.fsum(x / (1 + rate) ** n for n, x in enumerate(flows, 1))
 
 
 @func("IRR")
 def _irr(args, ctx):
-    if not args:
+    """@IRR(guess, cash-flows): Newton iteration seeded by the guess."""
+    if len(args) < 2:
         return ERR
-    guess = to_num(args[1]) if len(args) > 1 else 0.1
+    guess = num_arg(args[0], ctx)
     if isinstance(guess, Error):
         return guess
-    flows = []
-    for v in flatten([args[0]]):
-        x = to_num(v)
-        if isinstance(x, Error):
-            continue
-        flows.append(x)
-    if len(flows) < 2:
+    if guess <= -1:
+        return ERR
+    e = propagate(args[1:])
+    if e:
+        return e
+    flows = numeric_values(args[1:])
+    if isinstance(flows, Error) or len(flows) < 2:
         return ERR
 
     def npv(r):
-        return sum(cf / (1 + r) ** i for i, cf in enumerate(flows))
+        return math.fsum(cf / (1 + r) ** i for i, cf in enumerate(flows))
+
+    r = guess
+    for _ in range(100):
+        f = npv(r)
+        if abs(f) < 1e-10:
+            return r
+        df = math.fsum(-i * cf / (1 + r) ** (i + 1)
+                       for i, cf in enumerate(flows) if i)
+        if df == 0 or not math.isfinite(df):
+            break
+        nxt = r - f / df
+        if nxt <= -1 or not math.isfinite(nxt):
+            break
+        if abs(nxt - r) < 1e-12:
+            return nxt
+        r = nxt
 
     lo, hi = -0.9999, 10.0
     flo, fhi = npv(lo), npv(hi)
@@ -932,7 +1081,7 @@ def _irr(args, ctx):
         if abs(fm) < 1e-10:
             return mid
         if flo * fm < 0:
-            hi, fhi = mid, fm
+            hi = mid
         else:
             lo, flo = mid, fm
     return (lo + hi) / 2
@@ -940,51 +1089,38 @@ def _irr(args, ctx):
 
 @func("TERM")
 def _term(args, ctx):
-    """@TERM(rate, pv, fv): periods for pv to grow to -fv at rate (closed form)."""
-    rate = to_num(args[0]) if len(args) > 0 else ERR
-    pv = to_num(args[1]) if len(args) > 1 else ERR
-    fv = to_num(args[2]) if len(args) > 2 else ERR
-    if any(isinstance(x, Error) for x in (rate, pv, fv)):
+    """@TERM(payments, interest, future-value): annuity periods."""
+    if len(args) < 3:
         return ERR
-    if rate <= -1 or pv == 0 or fv == 0:
+    vals = _money_args(args, ctx, 3)
+    if isinstance(vals, Error):
+        return vals
+    pmt, rate, fv = vals
+    if rate <= -1 or pmt == 0:
         return ERR
-    ratio = fv / pv
-    if ratio <= 0:
+    if rate == 0:
+        return fv / pmt
+    base = 1 + fv * rate / pmt
+    if base <= 0:
         return ERR
-    return math.log(ratio) / math.log(1 + rate)
+    return math.log(base) / math.log(1 + rate)
 
 
 @func("RATE")
 def _rate(args, ctx):
-    nper = to_num(args[0]) if len(args) > 0 else ERR
-    pmt = to_num(args[1]) if len(args) > 1 else ERR
-    pv = to_num(args[2]) if len(args) > 2 else ERR
-    fv = to_num(args[3]) if len(args) > 3 else 0.0
-    if any(isinstance(x, Error) for x in (nper, pmt, pv, fv)) or nper == 0:
+    """@RATE(future-value, present-value, term): compound growth rate."""
+    if len(args) < 3:
         return ERR
-
-    def f(r):
-        if r == 0:
-            return pv + pmt * nper + fv
-        return pv * (1 + r) ** nper + pmt * ((1 + r) ** nper - 1) / r + fv
-
-    lo, hi = -0.9999, 10.0
-    try:
-        flo, fhi = f(lo), f(hi)
-    except (OverflowError, ZeroDivisionError):
+    vals = _money_args(args, ctx, 3)
+    if isinstance(vals, Error):
+        return vals
+    fv, pv, nper = vals
+    if pv == 0 or nper == 0:
         return ERR
-    if flo * fhi > 0:
+    ratio = fv / pv
+    if ratio <= 0:
         return ERR
-    for _ in range(200):
-        mid = (lo + hi) / 2
-        fm = f(mid)
-        if abs(fm) < 1e-10:
-            return mid
-        if flo * fm < 0:
-            hi = mid
-        else:
-            lo, flo = mid, fm
-    return (lo + hi) / 2
+    return ratio ** (1 / nper) - 1
 
 
 # ---------------------------------------------------------------------------

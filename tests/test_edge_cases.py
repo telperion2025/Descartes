@@ -164,10 +164,10 @@ class TestFunctionEdges:
 
     def test_lookup_approximate(self):
         ws = Worksheet()
-        for r, (k, v) in enumerate((("a", 1), ("c", 2), ("e", 3))):
-            ws.set_entry(0, r, k)
+        for r, (k, v) in enumerate(((1, 1), (3, 2), (5, 3))):
+            ws.set_entry(0, r, str(k))
             ws.set_entry(1, r, str(v))
-        ws.set_entry(3, 0, '+@VLOOKUP("d",A1..B3,2)')
+        ws.set_entry(3, 0, '+@VLOOKUP(4,A1..B3,1)')
         eng = Engine(ws)
         eng.register_all()
         eng.recalc(force=True)

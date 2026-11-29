@@ -119,3 +119,13 @@ class TestTable:
         assert ws.value_at(1, 1) == 2.0
         assert ws.value_at(1, 2) == 4.0
         assert ws.value_at(1, 3) == 6.0
+
+    def test_table_2var(self):
+        ws, eng = make({"A1": "1", "B1": "1", "C1": "+A1*B1",
+                        "E1": "5", "F1": "7", "D2": "10", "D3": "20"})
+        data_cmd.data_table_2var(ws, eng, (0, 0), (1, 0), (2, 0),
+                                 split_range("D1..F3"))
+        assert ws.value_at(4, 1) == 50.0
+        assert ws.value_at(5, 1) == 70.0
+        assert ws.value_at(4, 2) == 100.0
+        assert ws.value_at(5, 2) == 140.0

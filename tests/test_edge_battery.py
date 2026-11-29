@@ -366,8 +366,10 @@ class TestFunctionsBattery:
         assert evalf('+@LEFT("hi",99)') == "hi"
         assert evalf('+@RIGHT("hello",2)') == "lo"
         assert is_err(evalf('+@LEFT("hi",-1)'))
-        assert evalf('+@MID("hello",2,3)') == "ell"
-        assert is_err(evalf('+@MID("hi",0,1)'))
+        assert evalf('+@MID("hello",0,3)') == "hel"
+        assert evalf('+@MID("hello",1,3)') == "ell"
+        assert evalf('+@MID("hi",0,1)') == "h"
+        assert is_err(evalf('+@MID("hi",-1,1)'))
         assert evalf('+@LENGTH("abc")') == 3.0
         assert evalf('+@UPPER("aBc")') == "ABC"
         assert evalf('+@LOWER("AbC")') == "abc"
@@ -393,26 +395,27 @@ class TestFunctionsBattery:
     def test_lookup_edges(self):
         # keys vertical in col A, values in col B, formula outside the range
         ws, _ = make_ws({(0, 0): "1", (1, 0): "10", (0, 1): "2", (1, 1): "20",
-                         (3, 0): "+@VLOOKUP(2,A1..B2,2)"})
+                         (3, 0): "+@VLOOKUP(2,A1..B2,1)"})
         assert val(ws, "D1") == 20.0            # exact match
         ws2, _ = make_ws({(0, 0): "1", (1, 0): "10",
-                          (3, 0): "+@VLOOKUP(0.5,A1..B2,2)"})
+                          (3, 0): "+@VLOOKUP(0.5,A1..B2,1)"})
         assert is_err(val(ws2, "D1"))           # key below all keys -> ERR
         ws3, _ = make_ws({(0, 0): "1", (1, 0): "10", (0, 1): "5", (1, 1): "50",
-                          (3, 0): "+@VLOOKUP(3,A1..B2,2,1)"})
+                          (3, 0): "+@VLOOKUP(3,A1..B2,1,1)"})
         assert val(ws3, "D1") == 10.0           # approximate: last key <= 3
         ws4, _ = make_ws({(0, 0): "x", (1, 0): "2", (2, 0): "y",
-                          (0, 2): "+@HLOOKUP(2,A1..C1,1)"})
+                          (0, 2): "+@HLOOKUP(2,A1..C1,0)"})
         assert val(ws4, "A3") == 2.0
 
     def test_choose_index_edges(self):
-        assert evalf('+@CHOOSE(2,"a","b","c")') == "b"
-        assert is_err(evalf('+@CHOOSE(0,"a")'))
+        assert evalf('+@CHOOSE(1,"a","b","c")') == "b"
+        assert evalf('+@CHOOSE(2,"a","b","c")') == "c"   # zero-based selector
+        assert evalf('+@CHOOSE(0,"a")') == "a"
         assert is_err(evalf('+@CHOOSE(9,"a")'))
 
     def test_index_edges(self):
         ws, _ = make_ws({(0, 0): "5", (1, 0): "6",
-                         (0, 1): "+@INDEX(A1..B1,1,2)"})
+                         (0, 1): "+@INDEX(A1..B1,1,0)"})
         assert val(ws, "A2") == 6.0
         ws2, _ = make_ws({(0, 0): "5", (0, 1): "+@INDEX(A1..A1,1,9)"})
         assert is_err(val(ws2, "A2"))
@@ -420,9 +423,9 @@ class TestFunctionsBattery:
     def test_if_edges(self):
         assert evalf('+@IF(1,"a","b")') == "a"
         assert evalf('+@IF(0,"a","b")') == "b"
-        assert is_err(evalf('+@IF("x","a","b")'))    # string cond -> ERR, as in 1-2-3
-        assert is_err(evalf('+@IF("","a","b")'))
-        assert is_err(evalf("+@IF(@ERR(),1,2)"))    # error propagates
+        assert evalf('+@IF("x","a","b")') == "b"       # labels are false
+        assert evalf('+@IF("","a","b")') == "b"
+        assert evalf("+@IF(@ERR(),1,2)") == 2.0        # errors are false
 
     def test_logical_predicates(self):
         assert evalf("+@ISNUMBER(1)") == 1.0
@@ -450,12 +453,12 @@ class TestFunctionsBattery:
         assert 40000 < evalf("+@NOW()") < 80000
 
     def test_financial_edges(self):
-        assert evalf("+@PV(0.1,10,-100)") == pytest.approx(614.457, rel=1e-3)
-        # implemented convention: @FV/@PV(rate, nper, pmt), @PAYMENT(rate, nper, pv)
-        assert evalf("+@FV(0.1,10,-100)") == pytest.approx(100 * (1.1 ** 10 - 1) / 0.1, rel=1e-9)
-        assert evalf("+@PAYMENT(0.1,10,100)") == pytest.approx(-(100 * 1.1 ** 10) * 0.1 / (1.1 ** 10 - 1), rel=1e-9)
-        assert evalf("+@TERM(0.1,100,1000)") == pytest.approx(math.log(10) / math.log(1.1), rel=1e-9)
-        evalf("+@RATE(10,-100,1000)")   # must not raise
+        # 1-2-3 order: @PV/@FV(payment, interest, term), @PAYMENT(principal, ...).
+        assert evalf("+@PV(100,0.1,10)") == pytest.approx(614.457, rel=1e-3)
+        assert evalf("+@FV(100,0.1,10)") == pytest.approx(100 * (1.1 ** 10 - 1) / 0.1, rel=1e-9)
+        assert evalf("+@PAYMENT(100,0.1,10)") == pytest.approx((100 * 1.1 ** 10) * 0.1 / (1.1 ** 10 - 1), rel=1e-9)
+        assert evalf("+@TERM(100,0.1,1000)") == pytest.approx(math.log(2) / math.log(1.1), rel=1e-9)
+        evalf("+@RATE(1000,100,10)")   # must not raise
 
     def test_cols_rows_n_s(self):
         ws, _ = make_ws({(0, 0): "5", (1, 0): "6", (4, 4): "+@COLS(A1..C2)"})

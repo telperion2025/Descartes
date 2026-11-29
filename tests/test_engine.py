@@ -115,6 +115,38 @@ class TestRecalc:
         eng.recalc(force=True)
         assert isinstance(val(ws, "A1"), float)
 
+    def test_iteration_keeps_unrelated_cyclic_values(self):
+        ws = Worksheet()
+        ws.set_entry(0, 0, "+B1+1")   # A1 (cyclic with B1)
+        ws.set_entry(1, 0, "+A1+1")   # B1
+        ws.set_entry(2, 0, "1")       # C1 (independent)
+        ws.set_entry(3, 0, "+C1+1")   # D1
+        ws.iterations = 10
+        eng = Engine(ws)
+        eng.register_all()
+        eng.recalc(force=True)
+        a, b = val(ws, "A1"), val(ws, "B1")
+        assert isinstance(a, float) and isinstance(b, float)
+        ws.set_entry(2, 0, "2")
+        eng.note_edit((2, 0))
+        eng.recalc()
+        assert val(ws, "A1") == a
+        assert val(ws, "B1") == b
+
+    def test_direct_and_range_ref_to_same_formula(self):
+        # B1 depends on A2 both directly and through @SUM(A1..A3). The
+        # topological order must still put A2 before B1.
+        ws = Worksheet()
+        ws.set_entry(0, 1, "2+2")     # A2 inserted first
+        ws.set_entry(0, 0, "1+1")     # A1
+        ws.set_entry(0, 2, "3")       # A3
+        ws.set_entry(1, 0, "@SUM(A1..A3)+A1")
+        eng = Engine(ws)
+        eng.register_all()
+        eng.recalc(force=True)
+        assert eng.order.index((0, 1)) < eng.order.index((1, 0))
+        assert val(ws, "B1") == 11.0
+
     def test_manual_mode_and_force(self):
         ws = Worksheet()
         ws.recalc_mode = "manual"

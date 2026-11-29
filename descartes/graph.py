@@ -75,23 +75,52 @@ def _x_labels(sheet, rng):
 
 def _nice_ticks(lo, hi, count):
     """3-6 'nice' gridline values between lo and hi."""
+    import math
     if lo == hi:
         lo -= 1
         hi += 1
     span = hi - lo
+    if not math.isfinite(span) or span <= 0:
+        return [lo, hi]
     raw = span / max(1, count - 1)
-    mag = 10 ** int(__import__("math").floor(__import__("math").log10(raw))) if raw > 0 else 1
+    if not math.isfinite(raw) or raw <= 0:
+        return [lo, hi]
+    try:
+        mag = 10.0 ** math.floor(math.log10(raw))
+    except (ValueError, OverflowError):
+        mag = 1.0
+    if not math.isfinite(mag) or mag <= 0:
+        mag = 1.0  # log10 underflow for subnormal spans
+    step = mag
     for mult in (1, 2, 2.5, 5, 10):
-        step = mult * mag
-        if span / step <= count:
+        candidate = mult * mag
+        if math.isfinite(candidate) and candidate > 0 and span / candidate <= count:
+            step = candidate
             break
-    import math
-    start = math.ceil(lo / step) * step
+    if not math.isfinite(step) or step <= 0:
+        step = span
+    try:
+        start = math.ceil(lo / step) * step
+    except (ValueError, OverflowError):
+        start = lo
+    if not math.isfinite(start):
+        start = lo
+    limit = hi + 1e-12
+    if start > limit:
+        return [lo, hi]
+    # When step is below the float resolution at `lo`, `t += step` would
+    # never progress (e.g. lo=1e16, span=2). Fall back to index-based ticks.
+    if start + step == start:
+        return [lo, hi]
     ticks = []
     t = start
-    while t <= hi + 1e-12:
+    max_ticks = max(10, count * 4)
+    while t <= limit and len(ticks) < max_ticks:
         ticks.append(t)
-        t += step
+        nxt = t + step
+        if nxt <= t:
+            break
+        t = nxt
     return ticks
 
 

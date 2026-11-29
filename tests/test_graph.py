@@ -1,6 +1,8 @@
+import math
+
 import pytest
 
-from descartes.graph import GraphDef, render
+from descartes.graph import GraphDef, _nice_ticks, render
 from descartes.grid import Worksheet, parse_address, split_range
 
 
@@ -59,6 +61,17 @@ def test_stacked_bar():
                                         {"name": "S2", "range": split_range("A3..D3")}])
     lines = render(g, ws, 60, 12, utf8=False)
     assert any("#" in ln for ln in lines)
+
+
+def test_nice_ticks_large_offset_terminates():
+    ticks = _nice_ticks(1e16, 1e16 + 2, 6)
+    assert len(ticks) >= 2
+    assert all(math.isfinite(t) for t in ticks)
+
+
+def test_nice_ticks_subnormal_span_does_not_crash():
+    ticks = _nice_ticks(5e-324, 1e-323, 6)
+    assert isinstance(ticks, list)
 
 
 def test_graphdef_dict_roundtrip():

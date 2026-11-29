@@ -472,7 +472,7 @@ class App:
         if ch == "\x03":
             self.unwind("CANCELED")
             return
-        if ch == "\x11" or name == "ALT+q":   # Ctrl+Q / Alt+Q quits
+        if ch == "\x11" or (name or "").upper() == "ALT+Q":  # Ctrl+Q / Alt+Q quits
             self.quit()
             return
         if name and name.startswith("ALT+") and self.mode == READY:
@@ -595,20 +595,29 @@ class App:
             new_top = (top[0], r - h_rows + 1 + min(self.titles[1], h_rows))
         else:
             new_top = top
-        # horizontal scroll: keep the cursor column inside the pane
+        # horizontal scroll: keep the cursor column inside the pane.
+        # `x` is relative to the pane's left edge, so this works for the
+        # right pane of a vertical split too.
         x = GUTTER_W
         tc = new_top[0]
-        while tc < c and x + self.sheet.col_width(tc) < pane_w:
+        while tc < c and x + self.sheet.col_width(tc) <= pane_w:
             x += self.sheet.col_width(tc)
             tc += 1
         if tc < c:
             new_top = (c, new_top[1])
-        if self.active_pane == 0:
-            self.top = new_top
+        self._set_pane_top(self.active_pane, new_top)
+        self._update_point_range()
+
+    def _set_pane_top(self, idx, top):
+        """Set one pane's scroll origin, honouring window sync."""
+        if idx == 0:
+            self.top = top
+            if self.sync_windows and self.split:
+                self.top2 = top
         else:
-            self.top2 = new_top
-        if self.sync_windows and self.split:
-            self.top2 = self.top
+            self.top2 = top
+            if self.sync_windows and self.split:
+                self.top = top
 
     def jump_edge(self, direction):
         """Ctrl+Left/Right: jump to the edge of the data region."""
@@ -973,12 +982,15 @@ class App:
         self.last_click = (now, m.x, m.y, count)
         m.click_count = count
         if m.wheel_up or m.wheel_down:
+            if m.release:
+                return  # SGR sends a second report when the wheel is released
             delta = -1 if m.wheel_up else 1
             if "ctrl" in m.modifiers:
-                c, r = self.top
-                self.top = (max(0, min(MAX_COLS - 1, c + delta)), r)
-                if self.sync_windows and self.split:
-                    self.top2 = self.top
+                pane = self.pane_layout()[min(self.active_pane, len(self.pane_layout()) - 1)]
+                c, r = pane["top"]
+                self._set_pane_top(self.active_pane,
+                                   (max(0, min(MAX_COLS - 1, c + delta)), r))
+                self._update_point_range()
             else:
                 self.scroll(delta)
             return
@@ -990,11 +1002,15 @@ class App:
             c, x0 = self._resize_col
             self.sheet.set_col_width(c, max(1, min(240, m.x - x0 + 1)))
             return
+        if self.mode in (DIALOG, GRAPH, SYSTEM, HELP, ERROR):
+            return  # mouse clicks must not orphan a prompt or overlay
         x, y = m.x, m.y
         if self.mode == MENU:
             self.mouse_menu(x, y)
             return
         if y == ROW_MENUBAR:
+            if self.mode == POINT:
+                return
             self.open_menu_at(x)
             return
         pane = self.pane_layout()[min(self.active_pane, len(self.pane_layout()) - 1)]
@@ -1014,6 +1030,8 @@ class App:
                 self.move(self.cur[0], r)
             return
         if y in (ROW_CONTROL, ROW_CONTENT):
+            if self.mode == POINT:
+                return
             self.start_edit()
             return
         if pane["y0"] <= y <= pane["y1"] and pane["x0"] <= x < pane["x1"]:
@@ -1022,6 +1040,7 @@ class App:
                 return
             if self.mode == POINT:
                 self.cur = cell
+                self._update_point_range()
                 self.submit_point()
                 return
             if m.drag and self._drag_anchor is not None:
@@ -1050,6 +1069,8 @@ class App:
             if mx <= x < mx + wbox and my <= y < my + len(items) + 2:
                 i = y - my - 1
                 if 0 <= i < len(items):
+                    # Clicking an ancestor level discards any deeper menus.
+                    self.menu.frames = self.menu.frames[:depth + 1]
                     self.menu.frames[depth] = (items, i)
                     if items[i].children:
                         self.menu.frames.append((items[i].children, 0))
@@ -1113,11 +1134,11 @@ class App:
     def scroll(self, delta):
         if self.scroll_lock and delta > 0:
             return
-        c, r = self.top
+        pane = self.pane_layout()[min(self.active_pane, len(self.pane_layout()) - 1)]
+        c, r = pane["top"]
         r = max(0, min(MAX_ROWS - 1, r + delta))
-        self.top = (c, r)
-        if self.sync_windows and self.split:
-            self.top2 = self.top
+        self._set_pane_top(self.active_pane, (c, r))
+        self._update_point_range()
 
     def autofit_col(self, c):
         w = 3
@@ -1180,7 +1201,11 @@ class App:
         n = (pane["y1"] - pane["y0"] + 1) if pane else ROW_GRID1 - ROW_GRID0 + 1
         tr = self.pane_top(pane_idx)[1]
         trows = min(self.titles[1], n)
-        rows = list(range(tr, min(MAX_ROWS, tr + max(0, n - trows))))
+        # When the scrolled origin is still inside the frozen title band,
+        # start the scrolling portion after those rows instead of drawing
+        # them twice.
+        start = max(tr, trows)
+        rows = list(range(start, min(MAX_ROWS, start + max(0, n - trows))))
         return list(range(0, trows)) + rows
 
     # ------------------------------------------------------------------
@@ -1194,6 +1219,15 @@ class App:
     def error_msg(self, msg):
         self.error = msg
         self.mode = ERROR
+
+    def _writable(self, c, r):
+        return self.sheet.can_write(c, r)
+
+    def _writable_cells(self, keys):
+        """Yield only cells that global protection allows changing."""
+        for c, r in keys:
+            if self._writable(c, r):
+                yield c, r
 
     def unwind(self, msg):
         self.menu.close()
@@ -1269,7 +1303,11 @@ class App:
     # ------------------------------------------------------------------
 
     def cmd_range_erase(self, rng):
-        for c, r in range_cells(*rng):
+        keys = list(range_cells(*rng))
+        writable = list(self._writable_cells(keys))
+        if len(writable) != len(keys):
+            self.error_msg("Protected cell(s) not erased")
+        for c, r in writable:
             cell = self.sheet.cell(c, r)
             if cell is not None and cell.kind == FORMULA:
                 self.engine.unregister((c, r))
@@ -1299,7 +1337,9 @@ class App:
         for c, r in range_cells(*rng):
             cell = self.sheet.get_or_make(c, r)
             cell.protected = prot
-            if cell.is_empty:
+            # Empty protected cells must stay in the grid or protection
+            # information is lost; only drop empty unprotected placeholders.
+            if cell.is_empty and not cell.protected:
                 self.sheet.clear_cell(c, r)
 
     def cmd_name_create(self, name, range_text):
@@ -1361,14 +1401,24 @@ class App:
     def cmd_transpose(self, src, dst):
         (c1, r1), (c2, r2) = src
         dc, dr = dst
-        for c, r in range_cells((c1, r1), (c2, r2)):
-            cell = self.sheet.cell(c, r)
+        snapshot = {k: self.sheet.cell(*k) for k in range_cells((c1, r1), (c2, r2))}
+        blocked = False
+        for c, r in snapshot:
+            cell = snapshot[(c, r)]
             if cell is None:
+                continue
+            nc, nr = dc + (r - r1), dr + (c - c1)
+            if not (0 <= nc < MAX_COLS and 0 <= nr < MAX_ROWS):
+                continue
+            if not self._writable(nc, nr):
+                blocked = True
                 continue
             new = cell.copy()
             if new.kind == FORMULA:
                 new.raw = shift_raw(new.raw, (dc - c1) + (r - r1), (dr - r1) + (c - c1))
-            self.sheet.cells[(dc + (r - r1), dr + (c - c1))] = new
+            self.sheet.cells[(nc, nr)] = new
+        if blocked:
+            self.error_msg("Protected cell(s) not changed")
         self._register_all()
         self._recalc(force=True)
 
@@ -1376,10 +1426,17 @@ class App:
         from .functions import Error
         (c1, r1), (c2, r2) = src
         dc, dr = dst
-        for c, r in range_cells((c1, r1), (c2, r2)):
-            cell = self.sheet.cell(c, r)
+        snapshot = {k: self.sheet.cell(*k) for k in range_cells((c1, r1), (c2, r2))}
+        blocked = False
+        for c, r in snapshot:
+            cell = snapshot[(c, r)]
             v = cell.value if cell is not None else None
             nc, nr = dc + (c - c1), dr + (r - r1)
+            if not (0 <= nc < MAX_COLS and 0 <= nr < MAX_ROWS):
+                continue
+            if not self._writable(nc, nr):
+                blocked = True
+                continue
             if v is None:
                 self.sheet.clear_cell(nc, nr)
             elif isinstance(v, str):
@@ -1388,6 +1445,8 @@ class App:
                 self.sheet.set_entry(nc, nr, "@ERR" if v.code == "ERR" else "@NA")
             else:
                 self.sheet.set_entry(nc, nr, _fmt.general_number(float(v)))
+        if blocked:
+            self.error_msg("Protected cell(s) not changed")
         self._register_all()
         self._recalc(force=True)
 
@@ -1502,14 +1561,18 @@ class App:
         dw, dh = dc2 - dc1 + 1, dr2 - dr1 + 1
         tiles_x = max(1, dw // sw)
         tiles_y = max(1, dh // sh)
+        blocked = False
         for si, sname in enumerate(src_sheets):
             dname = dst_sheets[min(si, len(dst_sheets) - 1)]
             sheet = self.sheets[sname]
             dsheet = self.sheets[dname]
-            snapshot = None
+            src_keys = list(range_cells(*src))
+            snapshot = {k: sheet.cell(*k) for k in src_keys}
             if move:
-                snapshot = {k: sheet.cell(*k) for k in range_cells(*src)}
-                for c, r in range_cells(*src):
+                if any(not sheet.can_write(c, r) for c, r in src_keys):
+                    self.error_msg("Protected cell(s) cannot be moved")
+                    return
+                for c, r in src_keys:
                     old = sheet.cell(c, r)
                     if old is not None and old.kind == FORMULA:
                         self.engines[sname].unregister((c, r))
@@ -1518,10 +1581,13 @@ class App:
                 for tx in range(tiles_x):
                     ox = dc1 + tx * sw - c1
                     oy = dr1 + ty * sh - r1
-                    for c, r in range_cells(*src):
-                        cell = snapshot.get((c, r)) if move else sheet.cell(c, r)
+                    for c, r in src_keys:
+                        cell = snapshot.get((c, r))
                         nc, nr = c + ox, r + oy
                         if not (0 <= nc < MAX_COLS and 0 <= nr < MAX_ROWS):
+                            continue
+                        if not dsheet.can_write(nc, nr):
+                            blocked = True
                             continue
                         old = dsheet.cell(nc, nr)
                         if old is not None and old.kind == FORMULA:
@@ -1538,6 +1604,8 @@ class App:
                         else:
                             # copying a blank erases the destination (as in 1-2-3)
                             dsheet.clear_cell(nc, nr)
+        if blocked:
+            self.error_msg("Protected cell(s) not changed")
         self._register_all()
         self._recalc(force=True)
         label = answers[0].strip().upper()
@@ -1602,7 +1670,9 @@ class App:
                          iterations=self.sheet.iterations,
                          graphs=[self.graph.to_dict()] if (self.graph.series or self.graph.x_range) else [],
                          print_settings=self.print_settings,
-                         window={"split": self.split, "titles": list(self.titles)})
+                         window={"split": self.split, "titles": list(self.titles),
+                                  "top": list(self.top), "top2": list(self.top2),
+                                  "sync": self.sync_windows})
         self.filepath = path
         self.message_msg(f"Saved {path}")
 
@@ -1628,17 +1698,34 @@ class App:
         self.names = data.get("names", {})
         c, r = data.get("cursor", (0, 0))
         self.cur = (max(0, min(MAX_COLS - 1, int(c))), max(0, min(MAX_ROWS - 1, int(r))))
-        self.top = (0, 0)
-        self.top2 = (0, 0)
         graphs = data.get("graphs") or []
         if graphs:
             self.graph = GraphDef.from_dict(graphs[0])
+        self.print_settings.clear()
         self.print_settings.update(data.get("print") or {})
         win = data.get("window") or {}
         self.split = win.get("split")
         titles = win.get("titles") or (0, 0)
         self.titles = (int(titles[0]), int(titles[1]))
+        self.sync_windows = bool(win.get("sync", True))
         self.active_pane = 0
+
+        def clamp_top(top):
+            try:
+                tc, tr = top
+                return (max(0, min(MAX_COLS - 1, int(tc))),
+                        max(0, min(MAX_ROWS - 1, int(tr))))
+            except (TypeError, ValueError):
+                return (0, 0)
+
+        if "top" in win:
+            self.top = clamp_top(win["top"])
+            self.top2 = clamp_top(win.get("top2", self.top))
+        else:
+            # Older files only saved the cursor; scroll it into view.
+            self.top = (0, 0)
+            self.top2 = (0, 0)
+            self.move(*self.cur)
         self.filepath = path
         self.message_msg(f"Loaded {path}")
 
@@ -1670,7 +1757,7 @@ class App:
         if fmt_kind == "DIF":
             persist.write_dif(path, self.sheet, rng[0], rng[1])
         elif fmt_kind == "WK1":
-            persist.write_wk1(path, self.sheet, self.engine)
+            persist.write_wk1(path, self.sheet, self.engine, self.names)
         else:
             self._write_text_print(path, rng)
         self.message_msg(f"Extracted to {path} ({fmt_kind})")
@@ -1711,7 +1798,7 @@ class App:
         dc, dr = dst
         for (c, r), cell in ws.cells.items():
             nc, nr = dc + c, dr + r
-            if 0 <= nc < MAX_COLS and 0 <= nr < MAX_ROWS:
+            if 0 <= nc < MAX_COLS and 0 <= nr < MAX_ROWS and self._writable(nc, nr):
                 self.sheet.cells[(nc, nr)] = cell.copy()
         self._register_all()
         self._recalc(force=True)
