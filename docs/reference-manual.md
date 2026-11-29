@@ -284,16 +284,17 @@ macOS/BSD for snappy Alt-keys.
   "sheets": {"A": {"cells": [{"c":0,"r":0,"raw":"123","kind":"NUMBER","value":123.0,
                              "fmt":null,"protected":false,"hidden":false,"align":null}],
                   "columns": {"0": 12}, "global_format": null, "protection": false,
-                  "label_prefix": "'", "zero_suppress": false}},
+                  "label_prefix": "'", "col_prefix": "^", "zero_suppress": false}},
   "names": {"TOTAL": {"sheet": "A", "range": [[0,0],[2,0]]}},
   "recalc": {"mode": "auto", "iterations": 0},
   "cursor": [0, 0], "graphs": [...], "print": {...}, "window": {...}
 }
 ```
 
-Cells are ordered deterministically by (sheet, row, col) for clean diffs. Loading a
-`.vg1` restores everything saved: cells, widths, names, recalc mode, cursor (clamped into
-range), graph definitions, print settings, and window split/titles.
+Cells and JSON keys are ordered deterministically by (sheet, row, col) for clean diffs.
+Loading a `.vg1` restores everything saved: cells, widths, names, per-sheet recalculation
+state, label/column prefix options, protection, cursor (clamped into range), graph
+definitions, print settings, and window split/titles.
 
 ### 10.2 WK1 (Lotus 1-2-3 Release 2.x binary) — import/export
 
@@ -308,30 +309,39 @@ gracefully (documented limitation). Cell records:
 | opcode | record | payload after col/row |
 | --- | --- | --- |
 | 0x000D | INTEGER | i16 value |
-| 0x000E | NUMBER | f64 LE value |
+| 0x000E | NUMBER | f64 LE value (ERR/NA use +/-inf) |
 | 0x000F | LABEL | prefix char (`' ^ "`), NUL-terminated CP437 string |
 | 0x0010 | FORMULA | f64 cached result, u16 token length, RPN tokens |
+| 0x000C | BLANK | formatted/protected empty cell: fmt byte, col u16, row u16 |
+| 0x000B | NAME | 16-byte name, col/row corners as 4x u16 |
 | 0x0008 | COLW1 | u8 width (best effort) |
-| 0x0002 | CALCMODE | u8: 0 auto, 1 manual |
+| 0x0002 | CALCMODE | u8: 0x00 manual, 0xFF automatic |
+| 0x0024 | PROTEC | u8 global protection flag |
+| 0x002F | CALCCOUNT | u8 iteration count |
 
 Formula tokens (RPN): 0x00 f64 const, 0x01 cell ref (col,row as u16; 0x8000 flag = 16-bit
-two's-complement offset from the formula cell), 0x02 range (4x u16), 0x03 end, 0x04 unary
-+, 0x05 i16 const, 0x06 NUL-terminated string, 0x08-0x17 operators (`- + - * / ^ = <> <= >=
-< > #AND# #OR# #NOT# &`), 0x1F @NA, 0x20 @ERR, 0x21+ functions (0x50-0x54, 0x68-0x69 take an
-argument-count byte). Import translates the common subset to infix text; anything
-unsupported keeps the cached numeric result. Export encodes labels/numbers and formulas
-(the common token subset; otherwise the cached value is written as a NUMBER).
+two's-complement offset from the formula cell), 0x02 range (4x u16), 0x03 end, 0x04/0x17
+unary + (ignored), 0x05 i16 const, 0x06 NUL-terminated string, 0x08-0x16 operators
+(`- + - * / ^ = <> <= >= < > #AND# #OR# #NOT#`), 0x1F @NA, 0x20 @ERR, 0x21+ functions
+(0x50-0x54, 0x68-0x69 take an argument-count byte). Import translates the common subset to
+infix text; anything unsupported keeps the cached result, including ERR/NA doubles. Export
+encodes labels/numbers and formulas (the common token subset; otherwise the cached value
+is written as a NUMBER).
 
 The WK1 format byte: bit 7 protected, bits 4-6 type (0 fixed, 1 sci, 2 currency, 3 percent,
-4 comma, 7 special), bits 0-3 decimals or special subtype (2 dd/mm/yy, 3 dd/mm, 4 mm/yy,
-5 text, 6 hidden, 7-10 dates, 11-12 times); 0xFF = default. See `fmt.wk1_byte_to_fmt`.
+4 comma, 7 special), bits 0-3 decimals or special subtype (0 +/-, 1 general, 2 dd/mm/yy,
+3 dd/mm, 4 mm/yy, 5 text, 6 hidden, 7-10 dates, 11-12 times, 15 default). Import takes bit 7
+from the byte; export takes it from `Cell.protected` and preserves it for every format
+family. 0xFF/0x7F are treated as default. BLANK records preserve formatting and protection
+on empty cells. See `fmt.wk1_byte_to_fmt`.
 
 ### 10.3 DIF / TEXT / NUMBERS
 
 - DIF: `TABLE/VECTORS/TUPLES/DATA` headers, `V,<num>` / `S,"str"` entries, `-1,0` row ends,
-  `EOD`. Import and export (`/FILE XTRACT ... DIF`).
+  `EOD`. Import and export (`/FILE XTRACT ... DIF`); doubled quotes are unescaped on import.
 - TEXT: comma-delimited, `"quoted"` strings with `""` escapes; NUMBERS mode keeps only
-  numeric fields. Numbers/plain text only — no formula reconstruction.
+  numeric fields. Numeric fields (including `50%` -> `0.5`) are stored with full float
+  precision. Numbers/plain text only — no formula reconstruction.
 
 ## 11. Platform notes
 

@@ -147,9 +147,11 @@ def lotus_compare(a, b):
     a_num = isinstance(a, (int, float)) and not isinstance(a, bool)
     b_num = isinstance(b, (int, float)) and not isinstance(b, bool)
     if a is None:
-        a_num, a = not b_num, (0.0 if b_num else "")
+        a_num = b_num
+        a = 0.0 if b_num else ""
     if b is None:
-        b_num, b = not a_num, (0.0 if a_num else "")
+        b_num = a_num
+        b = 0.0 if a_num else ""
     if a_num and b_num:
         return -1 if a < b else (0 if a == b else 1)
     if a_num != b_num:

@@ -6,8 +6,8 @@ A format code is a plain dict so it serializes to JSON directly, e.g.::
     {"type": "date", "style": "dd-mmm-yy"}
 
 Supported types: general, fixed, sci, currency, percent, comma, text, hidden,
-date (styles dd-mmm-yy, dd-mmm, mmm-yy, dd/mm/yy, dd/mm/yyyy, mm/dd/yy),
-time (hh:mm:ss, hh:mm).
+date (styles dd-mmm-yy, dd-mmm, mmm-yy, dd/mm/yy, dd/mm, mm/yy, dd-mm-yy,
+dd/mm/yyyy, dd-mmm-yyyy, mm/dd/yy), time (hh:mm:ss, hh:mm).
 """
 
 from __future__ import annotations
@@ -79,6 +79,13 @@ def general_number(value: float) -> str:
     return s
 
 
+def storage_number(value: float) -> str:
+    """Lossless decimal text for persistence writers (unlike display 'General')."""
+    if not _math.isfinite(value):
+        return "ERR"
+    return repr(float(value))
+
+
 def _thousands(int_part: str) -> str:
     neg = int_part.startswith("-")
     digits = int_part[1:] if neg else int_part
@@ -127,6 +134,7 @@ def format_number(value: float, fmt: dict | None) -> str:
 
 def format_date(serial: float, style: str = "dd-mmm-yy") -> str:
     try:
+        n = int(serial)
         d = lotus_to_date(serial)
     except (OverflowError, ValueError):
         return "ERR"
@@ -135,6 +143,11 @@ def format_date(serial: float, style: str = "dd-mmm-yy") -> str:
     dd = f"{d.day:02d}"
     mmm = MONTHS3[d.month - 1]
     mm = f"{d.month:02d}"
+    # Lotus serial 60 is the fictitious 1900-02-29. Python cannot represent
+    # that date, so render the pseudo-date explicitly instead of aliasing it
+    # to serial 61 (1900-03-01).
+    if n == 60:
+        dd, mmm, mm, yy, yyyy = "29", "Feb", "02", "00", "1900"
     if style == "dd-mmm-yy":
         return f"{dd}-{mmm}-{yy}"
     if style == "dd-mmm":
@@ -145,6 +158,12 @@ def format_date(serial: float, style: str = "dd-mmm-yy") -> str:
         return f"{dd}/{mm}/{yy}"
     if style == "mm/dd/yy":
         return f"{mm}/{dd}/{yy}"
+    if style == "dd/mm":
+        return f"{dd}/{mm}"
+    if style == "mm/yy":
+        return f"{mm}/{yy}"
+    if style == "dd-mm-yy":
+        return f"{dd}-{mm}-{yy}"
     if style == "dd/mm/yyyy":
         return f"{dd}/{mm}/{yyyy}"
     if style == "dd-mmm-yyyy":
@@ -188,12 +207,27 @@ def display(value, fmt: dict | None) -> str:
 
 # WK1 format byte: bit7 protected, bits 4-6 type, bits 0-3 decimals/special.
 _WK1_TYPES = {0: "fixed", 1: "sci", 2: "currency", 3: "percent", 4: "comma"}
+
+# One canonical table for both directions. `None` means "default format".
 _WK1_SPECIAL = {
-    2: ("date", "dd/mm/yy"), 3: ("date", "dd/mm"), 4: ("date", "mm/yy"),
-    5: ("text", None), 6: ("hidden", None),
-    7: ("date", "dd-mmm-yyyy"), 8: ("date", "dd-mmm-yy"),
-    9: ("date", "dd/mm/yy"), 10: ("date", "dd-mm-yy"),
-    11: ("time", "hh:mm:ss"), 12: ("time", "hh:mm"),
+    0: ("general", None),      # +/- (not emulated; closest supported format)
+    1: ("general", None),      # general
+    2: ("date", "dd/mm/yy"),
+    3: ("date", "dd/mm"),
+    4: ("date", "mm/yy"),
+    5: ("text", None),
+    6: ("hidden", None),
+    7: ("date", "dd-mmm-yyyy"),
+    8: ("date", "dd-mmm-yy"),
+    9: ("date", "dd/mm/yy"),
+    10: ("date", "dd-mm-yy"),
+    11: ("time", "hh:mm:ss"),
+    12: ("time", "hh:mm"),
+    15: (None, None),          # default
+}
+_WK1_SPECIAL_BY_STYLE = {
+    "dd/mm/yy": 9, "dd/mm": 3, "mm/yy": 4, "dd-mmm-yyyy": 7,
+    "dd-mmm-yy": 8, "dd-mm-yy": 10,
 }
 
 
@@ -206,37 +240,50 @@ def wk1_byte_to_fmt(byte: int):
     prot = bool(byte & 0x80)
     if ftype in _WK1_TYPES:
         fmt = make(_WK1_TYPES[ftype], decimals=spec)
-    elif ftype == 7 and spec in _WK1_SPECIAL:
-        kind, style = _WK1_SPECIAL[spec]
-        fmt = make(kind, style=style) if style else make(kind)
+    elif ftype == 7:
+        kind, style = _WK1_SPECIAL.get(spec, ("general", None))
+        if kind is None:
+            fmt = make("general") if prot else None
+        else:
+            fmt = make(kind, style=style) if style else make(kind)
     elif ftype == 5 or ftype == 6:
         fmt = make("general")
     else:
-        fmt = make("fixed", decimals=spec)
-    if prot:
-        fmt["protected"] = True
+        fmt = make("general")
+    if fmt is None or not prot:
+        return fmt
+    fmt["protected"] = True
     return fmt
 
 
-def fmt_to_wk1_byte(fmt: dict | None) -> int:
-    """Encode a format code dict as a WK1 format byte (0xFF = default)."""
-    if fmt is None:
+def fmt_to_wk1_byte(fmt: dict | None, protected: bool | None = None) -> int:
+    """Encode a format code dict as a WK1 format byte (0xFF = default).
+
+    ``protected`` overrides ``fmt['protected']`` when the source is a Cell,
+    whose protection flag is stored separately in the native model.
+    """
+    if fmt is None and not protected:
         return 0xFF
-    kind = fmt.get("type", "general")
-    dec = fmt.get("decimals", 2)
-    if kind in ("fixed", "sci", "currency", "percent", "comma"):
+    kind = (fmt or {}).get("type", "general")
+    dec = (fmt or {}).get("decimals", 2)
+    prot = bool((fmt or {}).get("protected", False)) if protected is None else bool(protected)
+
+    def byte(base: int) -> int:
+        return base | (0x80 if prot else 0)
+
+    if kind in _WK1_TYPES.values():
         t = {v: k for k, v in _WK1_TYPES.items()}[kind]
-        return ((t << 4) | (dec & 0x0F)) | (0x80 if fmt.get("protected") else 0)
+        return byte((t << 4) | (dec & 0x0F))
     if kind == "date":
-        style = fmt.get("style", "dd-mmm-yy")
-        spec = {"dd/mm/yy": 2, "dd/mm": 3, "mm/yy": 4, "dd-mmm-yyyy": 7,
-                "dd-mmm-yy": 8, "dd-mm-yy": 10}.get(style, 8)
-        return (7 << 4) | spec
+        style = (fmt or {}).get("style", "dd-mmm-yy")
+        return byte((7 << 4) | _WK1_SPECIAL_BY_STYLE.get(style, 8))
     if kind == "time":
-        spec = 11 if fmt.get("style", "hh:mm:ss") == "hh:mm:ss" else 12
-        return (7 << 4) | spec
+        spec = 11 if (fmt or {}).get("style", "hh:mm:ss") == "hh:mm:ss" else 12
+        return byte((7 << 4) | spec)
     if kind == "text":
-        return (7 << 4) | 5
+        return byte((7 << 4) | 5)
     if kind == "hidden":
-        return (7 << 4) | 6
-    return 0xFF
+        return byte((7 << 4) | 6)
+    if kind == "general":
+        return byte((7 << 4) | 1)
+    return byte((7 << 4) | 1)  # unsupported formatting: preserve protection

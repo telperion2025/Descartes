@@ -147,6 +147,18 @@ class TestInsertDeleteAdjustsRefs:
         app.cmd_delete_row(1)
         assert app.sheet.value_at(0, 1) == 18.0
 
+    def test_delete_column_shrinks_range_at_right_edge(self, make_app):
+        app, win = make_app()
+        for i, v in enumerate(["1", "2", "3", "4"]):
+            app.sheet.set_entry(i, 0, v)
+        app.sheet.set_entry(4, 0, "+@SUM(A1..C1)")
+        app.engine.register_all()
+        app.engine.recalc(force=True)
+        assert app.sheet.value_at(4, 0) == 6.0
+        app.cmd_delete_col(2)  # delete column C
+        assert app.sheet.raw_at(3, 0) == "+@SUM(A1..B1)"
+        assert app.sheet.value_at(3, 0) == 3.0
+
 
 class TestUtf8Detection:
     def test_utf8_flag_follows_locale(self, fake_curses, monkeypatch):

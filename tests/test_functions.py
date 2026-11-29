@@ -76,6 +76,15 @@ class TestNumeric:
         assert isinstance(ev("@LN(0)"), Error)
 
 
+class TestBlankComparison:
+    def test_blank_compares_as_zero_or_empty_string(self):
+        ws = setup({"B1": "+A1=0", "B2": '+A1=""', "B3": "+A1>0", "B4": "+A1<0"})
+        assert val(ws, "B1") == 1.0
+        assert val(ws, "B2") == 1.0
+        assert val(ws, "B3") == 0.0
+        assert val(ws, "B4") == 0.0
+
+
 class TestLogic:
     def test_if(self):
         assert ev("@IF(1,10,20)") == 10.0

@@ -294,6 +294,13 @@ class Worksheet:
         cell = self.cells.get((col, row))
         return cell.value if cell is not None else None
 
+    def can_write(self, col: int, row: int) -> bool:
+        """False when global protection is on and this cell is protected."""
+        if not (0 <= col < MAX_COLS and 0 <= row < MAX_ROWS):
+            return False
+        cell = self.cells.get((col, row))
+        return not (self.protection and cell is not None and cell.protected)
+
     def kind_at(self, col: int, row: int) -> str:
         cell = self.cells.get((col, row))
         return cell.kind if cell is not None else EMPTY
@@ -305,6 +312,8 @@ class Worksheet:
         """
         if not (0 <= col < MAX_COLS and 0 <= row < MAX_ROWS):
             raise ValueError(f"cell out of range: col={col} row={row}")
+        if not self.can_write(col, row):
+            return self.cells.get((col, row), Cell())
         kind, align, num = classify_entry(raw)
         if kind == EMPTY:
             self.clear_cell(col, row)

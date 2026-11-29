@@ -152,10 +152,16 @@ def _parse_legacy(b: bytes):
     wheel_up = bool(cb & 0x40) and button == 0
     wheel_down = bool(cb & 0x40) and button == 1
     press = not bool(cb & 0x20)
+    modifiers = set()
+    if cb & 0x04:
+        modifiers.add("shift")
+    if cb & 0x08:
+        modifiers.add("alt")
+    if cb & 0x10:
+        modifiers.add("ctrl")
     return MouseEvent(cx - 1, cy - 1, button=button, press=press,
                       wheel_up=wheel_up, wheel_down=wheel_down,
-                      drag=bool(cb & 0x20),
-                      modifiers={"shift"} if cb & 4 else set())
+                      drag=bool(cb & 0x20), modifiers=modifiers)
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +202,24 @@ _KEY_NAMES = {
 
 _BACKSPACE_CODES = (curses.KEY_BACKSPACE, 127, 8)
 
+# Escape bytes that do not form a known sequence are re-injected as ordinary
+# key events instead of being swallowed with a bare ESC.
+_PENDING_EVENTS: list[KeyEvent] = []
+
+
+def clear_pending_events():
+    """Drop queued events from an unmatched escape sequence (mainly tests)."""
+    _PENDING_EVENTS.clear()
+
+
+def _queue_escape_bytes(seq: bytes):
+    for b in seq:
+        ch = chr(b)
+        if b == 27:
+            _PENDING_EVENTS.append(KeyEvent("key", name="ESC"))
+        else:
+            _PENDING_EVENTS.append(KeyEvent("char", ch=ch))
+
 
 def decode_code(code: int) -> str | None:
     """Map a curses getch code to a key name (None = plain/control char)."""
@@ -213,8 +237,12 @@ def read_event(stdscr, escdelay_ms: int = 25) -> KeyEvent | None:
 
     Handles curses key codes, raw escape fallbacks (incl. \\x1bOP F1..F4),
     Alt+key (ESC prefix), and XTerm mouse reports parsed manually so SGR 1006
-    works even when ncurses does not decode it as KEY_MOUSE.
+    works even when ncurses does not decode it as KEY_MOUSE. Leftover bytes
+    from an unrecognized escape sequence are queued and returned by later
+    calls rather than discarded.
     """
+    if _PENDING_EVENTS:
+        return _PENDING_EVENTS.pop(0)
     code = stdscr.getch()
     if code == -1:
         return None
@@ -242,19 +270,22 @@ def read_event(stdscr, escdelay_ms: int = 25) -> KeyEvent | None:
             stdscr.timeout(-1)
         if not seq:
             return KeyEvent("key", name="ESC")   # lone ESC
-        text = "\x1b" + bytes(seq).decode("latin-1")
+        raw = bytes(seq).decode("latin-1")
+        text = "\x1b" + raw
         parser = MouseParser()
-        events, junk = parser.feed(text.encode("latin-1"))
+        events, _ = parser.feed(text.encode("latin-1"))
         if events:
             return KeyEvent("mouse", mouse=events[0])
+        # A second ESC before a known sequence means Alt+<special key>.
+        if raw in _RAW_SEQUENCES:
+            return KeyEvent("key", name="ALT+" + _RAW_SEQUENCES[raw])
         name = _RAW_SEQUENCES.get(text)
         if name:
             return KeyEvent("key", name=name)
-        if junk and junk[0] >= 32:
-            if len(junk) == 1:
-                ch = junk.decode("latin-1")
-                return KeyEvent("char", ch=ch, name="ALT+" + ch)
-            return KeyEvent("key", name="ESC")
+        if len(seq) == 1 and seq[0] >= 32:
+            return KeyEvent("char", ch=raw, name="ALT+" + raw.upper())
+        # Unknown sequence: preserve the bytes for subsequent reads.
+        _queue_escape_bytes(seq)
         return KeyEvent("key", name="ESC")
     name = decode_code(code)
     if name is None:
