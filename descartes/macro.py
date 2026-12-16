@@ -17,6 +17,7 @@ commands halt with an error.
 
 from __future__ import annotations
 
+import re
 import time
 
 from . import fmt as _fmt
@@ -361,7 +362,19 @@ class MacroRunner:
             if raw is None:
                 raise MacroError(f"MENUBRANCH target {args} is empty")
             text = raw[1:] if raw.startswith("'") else raw
-            for ch in text:
+            pos = 0
+            for m in re.finditer(r"\{([A-Za-z0-9]+)\}", text):
+                for ch in text[pos:m.start()]:
+                    app.handle(KeyEvent("char", ch=ch))
+                key = m.group(1).upper()
+                if key in KEY_NAMES:
+                    app.handle(KeyEvent("key", name=KEY_ALIASES.get(key, key)))
+                    pos = m.end()
+                else:
+                    for ch in m.group(0):
+                        app.handle(KeyEvent("char", ch=ch))
+                    pos = m.end()
+            for ch in text[pos:]:
                 app.handle(KeyEvent("char", ch=ch))
             return pc + 1
         if name == "DEFINE":

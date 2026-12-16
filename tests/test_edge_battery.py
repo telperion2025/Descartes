@@ -931,10 +931,15 @@ class TestDataCmdBattery:
         assert ws.value_at(4, 0) == 2.0     # counts in col E (right of bins)
         assert ws.value_at(4, 1) == 2.0
         assert ws.value_at(4, 2) == 1.0
-        # unsorted bins: first bin with v <= bound wins
+        # unsorted bins are processed in ascending order, counts stay with
+        # their own bin cell: bins D1=4, D2=2, values 1,5 -> D2 gets 1, D1 0,
+        # overflow 1
         ws2, eng2 = self._mk({"A1": "1", "A2": "5", "D1": "4", "D2": "2"})
         counts = frequency(ws2, eng2, split_range("A1..A2"), split_range("D1..D2"))
-        assert counts == [1, 0, 1]
+        assert counts == [0, 1, 1]
+        assert ws2.value_at(4, 0) == 0.0     # next to D1 (=4)
+        assert ws2.value_at(4, 1) == 1.0     # next to D2 (=2)
+        assert ws2.value_at(4, 2) == 1.0     # overflow
         # horizontal bins: counts in the row below
         ws3, eng3 = self._mk({"A1": "1", "A2": "9", "C1": "5", "D1": "10"})
         counts = frequency(ws3, eng3, split_range("A1..A2"), split_range("C1..D1"))

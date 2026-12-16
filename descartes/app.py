@@ -55,6 +55,10 @@ READY, VALUE, LABEL, EDIT, POINT, MENU, DIALOG, ERROR = (
     "READY", "VALUE", "LABEL", "EDIT", "POINT", "MENU", "DIALOG", "ERROR")
 GRAPH, SYSTEM, HELP = "GRAPH", "SYSTEM", "HELP"
 
+# Safety cap for per-cell commands (/COPY /PRINT /TRANSPOSE /RANGE VALUE):
+# refuse ranges whose area exceeds this many cells instead of hanging.
+MAX_CMD_RANGE_CELLS = 1_000_000
+
 _FORMAT_KINDS = {
     "FIXED": {"type": "fixed", "decimals": 2},
     "SCIENTIFIC": {"type": "sci", "decimals": 2},
@@ -1401,6 +1405,9 @@ class App:
     def cmd_transpose(self, src, dst):
         (c1, r1), (c2, r2) = src
         dc, dr = dst
+        if (c2 - c1 + 1) * (r2 - r1 + 1) > MAX_CMD_RANGE_CELLS:
+            self.error_msg("Range too large to transpose")
+            return
         snapshot = {k: self.sheet.cell(*k) for k in range_cells((c1, r1), (c2, r2))}
         blocked = False
         for c, r in snapshot:
@@ -1426,6 +1433,9 @@ class App:
         from .functions import Error
         (c1, r1), (c2, r2) = src
         dc, dr = dst
+        if (c2 - c1 + 1) * (r2 - r1 + 1) > MAX_CMD_RANGE_CELLS:
+            self.error_msg("Range too large")
+            return
         snapshot = {k: self.sheet.cell(*k) for k in range_cells((c1, r1), (c2, r2))}
         blocked = False
         for c, r in snapshot:
@@ -1559,6 +1569,12 @@ class App:
         (dc1, dr1), (dc2, dr2) = dst
         sw, sh = c2 - c1 + 1, r2 - r1 + 1
         dw, dh = dc2 - dc1 + 1, dr2 - dr1 + 1
+        if sw * sh > MAX_CMD_RANGE_CELLS:
+            self.error_msg("Source range too large")
+            return
+        if dw * dh > MAX_CMD_RANGE_CELLS:
+            self.error_msg("Destination range too large")
+            return
         tiles_x = max(1, dw // sw)
         tiles_y = max(1, dh // sh)
         blocked = False
@@ -1839,6 +1855,9 @@ class App:
 
     def cmd_print(self, range_text, dest):
         sheets, c1, c2 = split_range_any(range_text)
+        if (c2[0] - c1[0] + 1) * (c2[1] - c1[1] + 1) > MAX_CMD_RANGE_CELLS:
+            self.error_msg("Print range too large")
+            return
         if sheets is None:
             lines = self.render_print((c1, c2))
         else:
