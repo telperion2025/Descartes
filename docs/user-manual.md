@@ -203,7 +203,9 @@ persist in the .vg1 file.
   rows; conditions may be `>10`, `<>x`, wildcards `an*`, or formulas referencing the first
   data row), optionally OUTPUT, then FIND, DELETE, or EXTRACT (with UNIQUE to dedupe).
 - `/DATA TABLE 1-VARIABLE / 2-VARIABLE` — what-if data tables.
-- `/DATA FREQUENCY data-range bin-range` — counts written to the right of the bins.
+- `/DATA FREQUENCY data-range bin-range` — counts written to the right of the bins
+  (bins are upper bounds, sorted ascending internally; the overflow count lands in the
+  extra cell past the last bin).
 - `/DATA REGRESSION x-range y-range output-cell` — writes slope, intercept, R², standard
   errors, n, and means.
 
@@ -260,7 +262,7 @@ language: commands in braces, keystrokes as plain text between them.
 | `{LOOK}` | no-op (1-2-3 compatibility) |
 | `{INPUT}` | pause; you edit the `/RANGE INPUT` range and press Enter, then the macro continues |
 | `{GETNUMBER "prompt", cell}` / `{GETLABEL ...}` | show prompt in the control panel, store your answer (number/text) into `cell`, macro continues |
-| `{MENUBRANCH cell}` | feed another cell's text as menu keystrokes (e.g. `'/FR`) |
+| `{MENUBRANCH cell}` | feed another cell's text as menu keystrokes (e.g. `'/FR`); `{LEFT}`/`{ENTER}`/… in the text act as real keys |
 | `{DEFINE name:range}` | create a range name at runtime (3-D ranges allowed: `{DEFINE ALL: A:B!A1..A1}`) |
 | `{FOR counter, start, end[, step]} ... {FOREND}` | loop; the counter cell is set each iteration; `{FORBREAK}` exits early; loops nest |
 

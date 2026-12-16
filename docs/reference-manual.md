@@ -264,7 +264,9 @@ becomes `@ERR()` (`engine.adjust_refs`).
         | RESET | GO
   QUERY  INPUT (range) | CRITERION (range) | OUTPUT (range) | UNIQUE
          | FIND | DELETE | EXTRACT
-  FREQUENCY (data range, bin range)
+  FREQUENCY (data range, bin range)   (bins are upper bounds, processed in
+                                       ascending order even if entered unsorted;
+                                       overflow count goes past the last bin)
   REGRESSION (x range, y range, output cell)
 /SYSTEM (shell command — output in a scroll buffer, any key returns)
 /ADD-IN  -> "No add-ins loaded"
@@ -441,6 +443,8 @@ names, cross-sheet /COPY, multi-sheet (3-D) print ranges, Lotus-style implicit
 intersection, 3-D refs narrowed on sheet delete, sort ref remapping, /RANGE
 BACKSOLVE, /RANGE INPUT + interactive macro commands, mouse column-resize, MEM
 indicator, and the `{...}` macro language (incl. FOR/FOREND/FORBREAK loops).
+Safety limit: per-cell commands (/COPY, /PRINT, /RANGE TRANSPOSE, /RANGE VALUE) refuse
+ranges larger than 1,000,000 cells with a "range too large" error instead of hanging.
 
 ## 14. Macros (`{...}` command language)
 
@@ -457,7 +461,8 @@ as keystrokes. Commands: `GOTO cell`, `LET cell,value` (also `PUT`), `BEEP`,
 (no-op), `INPUT` (pauses; the user edits the `/RANGE INPUT` range and presses Enter),
 `GETNUMBER "prompt", cell` / `GETLABEL` (prompt in the control panel, answer stored
 into the cell, macro resumes), `MENUBRANCH cell` (feeds the cell's text as menu
-keystrokes), `DEFINE name:range` (creates a range name, 3-D aware),
+keystrokes; `{KEY}` tokens such as `{LEFT}`/`{ENTER}` in the text are sent as real
+keys), `DEFINE name:range` (creates a range name, 3-D aware),
 `{FOR counter, start, end[, step]} ... {FOREND}` loops (nestable, `{FORBREAK}` exits).
 Unknown commands halt with a `Macro:` error.
 

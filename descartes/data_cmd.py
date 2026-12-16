@@ -359,7 +359,14 @@ def _num_to_raw(v):
 # ---------------------------------------------------------------------------
 
 def frequency(sheet: Worksheet, engine: Engine, data_rng, bin_rng):
-    """Write counts next to (right of) the bin range. Returns counts."""
+    """Write counts next to (right of / below) the bin range. Returns counts
+    in bin-cell order with the overflow count appended.
+
+    Bins are upper bounds and are processed in ascending order even if the
+    user entered them unsorted (1-2-3 requires ascending bins); each count is
+    written next to its own bin cell, and the overflow (> largest bin) goes in
+    the extra slot after the last bin.
+    """
     (dc1, dr1), (dc2, dr2) = normalize_corners(*data_rng)
     (bc1, br1), (bc2, br2) = normalize_corners(*bin_rng)
     values = []
@@ -371,16 +378,18 @@ def frequency(sheet: Worksheet, engine: Engine, data_rng, bin_rng):
     for c, r in range_cells((bc1, br1), (bc2, br2)):
         v = sheet.value_at(c, r)
         bins.append(float(v) if isinstance(v, (int, float)) else math.inf)
+    order = sorted(range(len(bins)), key=lambda i: bins[i])
+    scounts = [0] * (len(bins) + 1)
+    prev = -math.inf
+    for p, j in enumerate(order):
+        b = bins[j]
+        scounts[p] = sum(1 for v in values if prev < v <= b)
+        prev = b
+    scounts[-1] = sum(1 for v in values if v > prev)
     counts = [0] * (len(bins) + 1)
-    for v in values:
-        placed = False
-        for i, b in enumerate(bins):
-            if v <= b:
-                counts[i] += 1
-                placed = True
-                break
-        if not placed:
-            counts[-1] += 1
+    for p, j in enumerate(order):
+        counts[j] = scounts[p]
+    counts[-1] = scounts[-1]
     if br1 == br2:
         # horizontal bin row: counts go in the row below
         for i, cnt in enumerate(counts):
