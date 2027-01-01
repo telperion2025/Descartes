@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Entry point: python3 -m descartes [file.vg1]
 
 Sets ESCDELAY before initscr (read by both Linux/glibc and macOS/BSD curses),

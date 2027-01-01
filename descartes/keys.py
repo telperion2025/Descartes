@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Key decoding (terminfo quirks, raw escape fallback) and the XTerm mouse
 protocol parser (SGR 1006 with 1000 fallback). This module and screen.py are
 the only ones allowed to import curses.

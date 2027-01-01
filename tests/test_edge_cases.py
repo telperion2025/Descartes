@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Extensive edge-case tests: addressing, parser limits, engine cycles, formats,
 persistence round-trips, /DATA edges, app-level interactions, raw-input hardening."""
 

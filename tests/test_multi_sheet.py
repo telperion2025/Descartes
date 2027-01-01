@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Multi-sheet workbooks: sheet switching, 3-D range syntax, cross-sheet recalc."""
 
 import pytest

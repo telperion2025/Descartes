@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Extensive edge-case battery: addressing, parser/engine, functions, fmt,
 persist, data commands, app interaction, raw input, macros, screen.
 

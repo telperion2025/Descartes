@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """PTY integration test under TERM=screen-256color (the tmux/screen pane TERM):
 the app must run, parse XTerm SGR mouse reports delivered by the outer terminal,
 and never leak mouse bytes into cell entry. Spec section 6.3 / acceptance item 8.

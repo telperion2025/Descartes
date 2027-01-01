@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Final polish: MENUBRANCH {KEY} tokens, FREQUENCY ascending-bin placement,
 and range-area caps on expensive per-cell commands."""
 

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Regression tests for Batch 2: input decoding, overlapping writes, mouse/POINT
 state, split panes, frozen titles, viewport restore, and protection."""
 

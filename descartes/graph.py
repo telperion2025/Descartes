@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Text-mode graph renderer (pure logic; no curses).
 
 Renders one of line / bar / xy / stacked-bar / pie into a viewport of

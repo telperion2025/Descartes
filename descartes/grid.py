@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Worksheet grid model: cells, columns, ranges and addressing.
 
 Grid limits follow Lotus 1-2-3 Release 3.1: 256 columns (A..IV) by 8192 rows.

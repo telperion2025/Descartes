@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Number / date display formatting codes (see reference manual, 'Format codes').
 
 A format code is a plain dict so it serializes to JSON directly, e.g.::

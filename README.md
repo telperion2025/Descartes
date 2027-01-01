@@ -88,3 +88,7 @@ behaviors) plus a 20k-cell recalculation benchmark (spec target < 300 ms; measur
 
 Macros (`{commands}`), multi-sheet printing and 3-D ranges, backsolver, mouse
 column-resize handles, color beyond text modes.
+
+## Licence
+
+Copyright (c) 2026 Andrew Christison, under the MIT licence: see [LICENSE](LICENSE).

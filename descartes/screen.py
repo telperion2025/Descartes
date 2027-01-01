@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """All curses drawing. This module and keys.py are the only ones that import
 curses. Fixed 80-column layout (grid area extends on wider terminals):
 

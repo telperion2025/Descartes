@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Database and data commands: /DATA FILL, SORT, QUERY, TABLE, FREQUENCY,
 REGRESSION. Pure logic over the Worksheet + Engine (no curses).
 

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """1-2-3 style {…} macros: tokenizer, runner commands, Alt+letter wiring."""
 
 import pytest

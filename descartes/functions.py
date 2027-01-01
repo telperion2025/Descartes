@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """@function registry for the formula engine.
 
 Every function receives ``(args, ctx)`` where ``args`` is a list of evaluated

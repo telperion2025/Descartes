@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Regression tests for Batch 3: persistence and formatting fidelity."""
 
 import datetime
