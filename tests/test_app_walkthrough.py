@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Acceptance walkthrough (spec section 12) driven through App with a fake
 curses screen: entry/formula, copy semantics, save/reload, fill+sort,
 graph view, mouse behaviors."""

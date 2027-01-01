@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Gap-closing features: MEM indicator, mouse column resize, /RANGE INPUT,
 multi-sheet (3-D) printing, 3-D ref narrowing on sheet delete, implicit
 intersection, 3-D -> 2-D copy rejection."""

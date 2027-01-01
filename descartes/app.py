@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Main loop and mode state machine.
 
 Modes: READY -> VALUE/LABEL (typing) -> EDIT (F2) -> POINT -> MENU -> DIALOG

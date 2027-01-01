@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Integration test inside a real tmux session (tmux >= 3.2, `set -g mouse on`
 passes SGR 1006 through to the pane; coordinate origin is the pane).
 

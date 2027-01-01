@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Slash-menu tree data + menu UI state machine (pure logic; no curses).
 
 Top-level order (1-2-3 3.1): WORKSHEET RANGE COPY MOVE FILE PRINT GRAPH DATA

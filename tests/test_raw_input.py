@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Brute-force raw input (RawReader over a pipe) and reverse-video headers."""
 
 import os

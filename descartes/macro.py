@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """1-2-3 style macros (Release 3.1 `{...}` command language), pragmatic subset.
 
 A macro lives in a label cell whose raw text starts with `{`. It runs when its

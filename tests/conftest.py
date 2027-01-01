@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Shared fixtures: a fake curses module so screen.py / app.py run headless,
 plus helpers to drive an App with scripted keys and snapshot the screen."""
 

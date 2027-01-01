@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Regression tests for review round 2: crash paths (TypeError/OverflowError),
 overlapping /MOVE, formula-reference adjustment on insert/delete, UTF-8
 detection, and load-time state restoration."""

@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Formula engine: parser, compiler, dependency graph, recalculation.
 
 Syntax matches 1-2-3 Release 3.1 (see reference manual). Precedence, high to

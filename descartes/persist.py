@@ -1,3 +1,4 @@
+# Copyright (c) 2026 Andrew Christison. MIT licence, see LICENSE.
 """Persistence: native .vg1 (JSON), WK1 (Lotus 1-2-3 v2 binary) import/export,
 and DIF / TEXT / NUMBERS import.
 
